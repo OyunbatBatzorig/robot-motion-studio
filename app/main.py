@@ -496,7 +496,12 @@ def preview_page(request: Request, pid: str):
     meta = projects.load(pid)
     pv = projects.get_preview(meta)
     rdef_real = ik_overrides.defaults(pv["robot"])
-    rdef = rdef_real or ik_overrides.defaults("unitree_g1")            # placeholder values when the robot has no GMR config (card hidden)
+    # placeholder values when the robot has no GMR config (card hidden); if GMR itself isn't
+    # installed on this machine at all, even unitree_g1's own defaults come back None too, so fall
+    # back to the same neutral numbers ik_overrides.defaults() itself uses when a GMR file is
+    # missing fields -- the card is hidden either way, these just keep the template from crashing
+    NEUTRAL_RDEF = {"scale_legs": 0.9, "scale_torso": 0.9, "scale_arms": 0.8, "hands_weight": 10.0, "chest_weight": 10.0}
+    rdef = rdef_real or ik_overrides.defaults("unitree_g1") or NEUTRAL_RDEF
     rcur = {**rdef, **ik_overrides.clean(pv["robot"], (pv.get("retarget") or {}).get(pv["robot"], {}))} if rdef_real else dict(rdef)
     return render(request, "preview.html", active="preview", meta=meta, pv=pv,
                   avatars=catalog.AVATARS, robots=catalog.ROBOTS, gmr_robots=catalog.GMR_SUPPORTED,
