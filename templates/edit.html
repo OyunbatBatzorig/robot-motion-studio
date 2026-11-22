@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2 class="title">Edit the reference</h2>
+  <p class="lead">Two ways to fix a pose, calm down a fast hand, or trim the ending — both write to the same <code>edits.json</code> file, so either one is reproducible and neither overwrites the original.</p>
+</div>
+
+<div class="guide-grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+  <div class="card">
+    <h3 style="display:flex; align-items:center; gap:9px; font-size:1rem"><span class="gi-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 18L15 7l2 2L6 20H4v-2z"/><path d="M13 9l2-2 2 2-2 2"/></svg></span>Drag &amp; fix it yourself</h3>
+    <p class="lead" style="margin-bottom:10px">Drag joints with IK, smooth or reduce a range, offset timing, retime the tempo, cut dead frames — see the change applied live.</p>
+    <p class="lead" style="font-size:.82rem; margin-bottom:12px">Opens the full pose editor in a new tab — a separate tool, not a panel on this page.</p>
+    <a class="btn secondary" href="https://claude.ai/artifact/GzeS9S5t4zNTWb8CBqSNUZ" target="_blank" rel="noopener">Open the pose editor &#8599;</a>
+  </div>
+
+  <div class="card">
+    <h3 style="display:flex; align-items:center; gap:9px; font-size:1rem"><span class="gi-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a3 3 0 013 3v1a3 3 0 01-6 0V6a3 3 0 013-3z"/><path d="M6 12a6 6 0 0112 0v1a6 6 0 01-12 0z"/><path d="M9 21h6"/></svg></span>Describe it, AI makes the fix</h3>
+    <p class="lead" style="margin-bottom:12px">Type a fix in plain language — "slow the hand down around 3 seconds" — and an AI model turns it into the same edit ops the pose editor writes.</p>
+    <div class="banner">
+      <svg style="width:16px;height:16px;flex:none;color:var(--warn)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16v.01"/></svg>
+      <span>Not connected yet — this needs an AI provider key. Ask your instructor to add one; use the pose editor for now.</span>
+    </div>
+  </div>
+</div>
+{% endblock %}

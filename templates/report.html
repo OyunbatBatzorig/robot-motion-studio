@@ -1,0 +1,849 @@
+{% extends "base.html" %}
+{% set PILL_HINT = {
+  'brightness': 'Too dark: add light (a direct lamp, not a window behind the dancer).',
+  'dark_frac': 'Many frames are too dark: add light.',
+  'sharpness': 'Motion blur: use a faster shutter or more light.',
+  'cam_shift': 'The camera moved: use a tripod.',
+  'fullbody': 'The dancer was not fully in frame, head to feet: move the camera back.',
+  'kp_conf': 'Dancer too small or hidden: move closer, avoid clothes matching the background.',
+  'float_spread': 'Feet float above the floor: poor camera angle, or the ground needs fixing.',
+  'slide': 'Feet slide on the floor: possible foot occlusion or depth error.',
+  'joint_speed': 'Too fast for the robot: the reference would need slowing down.',
+  'joint_acc': 'Jittery motion: smoothing is needed.',
+  'hand_speed': 'Hands move too fast: tempo editing needed.',
+  'range_viol': 'Needs joint angles the robot cannot reach: pose editing needed.',
+  'self_contact': 'Hands or legs pass through the body: pose editing needed.',
+  'com_outside': 'Balance check (too strict at the moment, not counted).',
+  'agree_rmse': 'The two cameras disagree: likely hidden limbs or depth error.',
+  'motion_warn': 'The motion check raised warnings.',
+  'res_short_side': 'Low resolution: film in 1080p or higher.',
+  'fps': 'Low frame rate: film at 30 fps or more.'
+} %}
+{% block content %}
+<div class="card">
+  <h2 class="title">Rating report</h2>
+  {% if results %}
+  <p class="lead" style="margin-bottom:12px">Each recording gets one score out of 100. The highest ring wins.</p>
+  <div class="legend">
+    <div class="lg-item"><span class="lg-dot in"></span><div><b>Input</b><span>lighting, sharpness, framing</span></div></div>
+    <div class="lg-item"><span class="lg-dot ex"></span><div><b>Extract</b><span>floor contact, joint limits, self-collision</span></div></div>
+    <div class="lg-item"><span class="lg-dot ag"></span><div><b>Agree</b><span>how well the two cameras match <em>(two-camera only)</em></span></div></div>
+  </div>
+  {% else %}
+  <p class="lead">Rating looks at every recording's video quality and how well it retargets to the robot. The slow step is reading the dancer's motion from the video, so this can take several minutes per recording.</p>
+  {% endif %}
+  <div class="sel-row">
+    <span class="sel-chip">
+      {% if sel.builtin_robot %}<img src="/static/robots/{{ sel.robot_id }}.png" alt="">{% endif %}
+      <span><small>Robot</small><b>{{ sel.robot }}</b>{% if sel.dof %}<em>{{ sel.dof }} joints</em>{% endif %}</span>
+    </span>
+    <span class="sel-chip">
+      {% if sel.builtin_avatar %}<img src="/static/avatars/{{ sel.avatar_id }}.png" alt="">{% endif %}
+      <span><small>Avatar</small><b>{{ sel.avatar }}</b></span>
+    </span>
+    <a class="sel-change" href="/projects/{{ meta.id }}/preview">Change</a>
+  </div>
+  {% if sel.robot != 'Unitree G1' %}
+  <p class="sync-note" style="margin:10px 0 0">The <b>scores</b> below are still computed for the Unitree G1 (29 joints); rating is not connected to your robot choice yet. The <b>result</b> you can generate for each recording uses your chosen robot and avatar.</p>
+  {% endif %}
+</div>
+
+<div class="card tools-card">
+  <div class="tl-head">Two tools do the work</div>
+  <div class="tl-grid">
+    <div class="tl-item">
+      <span class="tag">GVHMR</span>
+      <span class="abbr"><b>G</b>ravity-<b>V</b>iew <b>H</b>uman <b>M</b>otion <b>R</b>ecovery</span>
+      <p>Watches your video and works out the dancer's 3D body motion. The slow step.</p>
+    </div>
+    <div class="tl-arrow" aria-hidden="true">&rarr;</div>
+    <div class="tl-item">
+      <span class="tag">GMR</span>
+      <span class="abbr"><b>G</b>eneral <b>M</b>otion <b>R</b>etargeting</span>
+      <p>Copies that human motion onto the robot's own body and joints.</p>
+    </div>
+  </div>
+</div>
+
+<div class="card how-card" style="padding-top:6px; padding-bottom:6px">
+  <details class="why-details acc">
+    <summary class="why-head">How rating works</summary>
+    <div class="acc-body">
+      <p class="lead" style="font-size:.85rem; margin:0 0 14px">Your recordings of the same dance are not equally good. Rating tells you <b>which one will turn into the cleanest motion for the robot</b>, so you build the training reference from the best one.</p>
+      <div class="flow">
+        <div class="flow-step"><span class="flow-n">1</span><b>Check the video</b>
+          <span>Light, sharpness, camera shake, frame rate, whole body in frame. Fast. &rarr; <em>Input</em> score.</span></div>
+        <div class="flow-step"><span class="flow-n">2</span><b>Read the motion <span class="tag">GVHMR</span></b>
+          <span>An AI model turns the video into 3D body motion. Minutes per recording.</span></div>
+        <div class="flow-step"><span class="flow-n">3</span><b>Move it onto the robot <span class="tag">GMR</span></b>
+          <span>The human motion is copied onto the robot's body, giving its joint trajectory.</span></div>
+        <div class="flow-step"><span class="flow-n">4</span><b>Test it and score it</b>
+          <span>Replayed on the robot model: do feet float or slide, joints pass their limits, parts collide? &rarr; <em>Extract</em> score.</span></div>
+      </div>
+      <p class="how-note">A bad video hurts GVHMR, and a bad GVHMR result carries into GMR. Steps 1 and 4 tell you where a problem started.</p>
+    </div>
+  </details>
+  <details class="why-details acc">
+    <summary class="why-head">What do the scores and labels mean?</summary>
+    <div class="acc-body">
+      <p class="lead" style="font-size:.85rem; margin:0 0 12px">The ring is a weighted average of the groups. Scores are for <b>comparing your recordings with each other</b>, not a pass/fail verdict.</p>
+      <div class="grp-grid">
+        <div class="grp"><span class="lg-dot in"></span><b>Input</b><span>Low when the video is dark, blurry, shaky, low-res, or the dancer is cut off or too small.</span></div>
+        <div class="grp"><span class="lg-dot ex"></span><b>Extract</b><span>Low when feet float or slide, motion is too fast or jerky, joints pass their limits, or body parts collide.</span></div>
+        <div class="grp"><span class="lg-dot ag"></span><b>Agree</b><span>Two cameras only. Low when the two views disagree, often from a hidden limb. High is a good sign.</span></div>
+      </div>
+      <div class="lbl-head">Orange labels are problems found <small>(hover one for the fix)</small></div>
+      <div class="lbl-grid">
+        <div><span class="pill warn">float spread</span>feet leave the floor</div>
+        <div><span class="pill warn">slide</span>feet slide on the floor</div>
+        <div><span class="pill warn">joint speed</span>too fast for the robot</div>
+        <div><span class="pill warn">joint acc</span>jerky, needs smoothing</div>
+        <div><span class="pill warn">hand speed</span>hands too fast</div>
+        <div><span class="pill warn">range viol</span>angle the robot cannot reach</div>
+        <div><span class="pill warn">self contact</span>limbs pass through the body</div>
+        <div><span class="pill warn">agree rmse</span>the two cameras disagree</div>
+        <div><span class="pill muted" style="text-decoration:line-through">com outside</span>balance check: too strict, so hidden and never counted</div>
+      </div>
+      <dl class="how-gloss" style="margin-top:14px">
+        <dt>Reference</dt><dd>The robot's joint motion for the whole dance, which training copies.</dd>
+        <dt>Joint limits</dt><dd>How far each robot joint can bend.</dd>
+        <dt>CoM</dt><dd>Centre of mass: balanced when above the feet.</dd>
+      </dl>
+    </div>
+  </details>
+</div>
+
+{% if meta.status == 'error' %}
+<div class="card">
+  <div class="banner bad">
+    <svg style="width:18px;height:18px;flex:none;color:var(--bad)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16v.01"/></svg>
+    <span>Rating didn't finish cleanly: <code>{{ meta.error }}</code>. Ask your instructor for help, or try again.</span>
+  </div>
+  <form method="post" action="/projects/{{ meta.id }}/rate" style="margin-top:14px">
+    <button class="btn secondary" type="submit">Try rating again</button>
+  </form>
+</div>
+{% elif not results %}
+<div class="card" id="progressCard">
+  <div class="row" style="gap:10px"><div class="spinner"></div><b id="statusLabel">{{ meta.status }}</b></div>
+  <div class="log-box" id="logBox" style="margin-top:12px"></div>
+</div>
+<script>
+async function poll(){
+  const r = await fetch(window.location.pathname + '/status');
+  const d = await r.json();
+  document.getElementById('statusLabel').textContent = d.status;
+  if (d.tail) document.getElementById('logBox').textContent = d.tail;
+  if (d.status === 'error' || d.done) { window.location.reload(); return; }
+  setTimeout(poll, 3000);
+}
+poll();
+</script>
+{% else %}
+<div class="card">
+  <div class="banner">
+    <svg style="width:18px;height:18px;flex:none;color:var(--accent)" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6.4 6.9.7-5.2 4.8 1.5 6.8L12 17.8l-6.1 3.4 1.5-6.8-5.2-4.8 6.9-.7z"/></svg>
+    {% set best_rec = rec_by_label.get(results[0].name) %}<span><b><span class="nm" data-rid="{{ best_rec.id if best_rec else '' }}">{{ best_rec.label if best_rec else results[0].name }}</span></b> scores highest — pick it below to build the training reference from it.</span>
+  </div>
+</div>
+
+<div class="card">
+  <div class="row between" style="margin-bottom:12px; gap:10px; flex-wrap:wrap">
+    <h3 class="title" style="font-size:1rem; margin:0">Your recordings, best first</h3>
+    <div class="sm-wrap">
+      <div class="sm-ctl" id="smCtl" title="How smoothly each frame follows the one before it. GMR alone solves every frame separately, so joints can snap. More smoothing means fewer snaps, but the robot may lag a little behind the dancer in fast moves.">
+        <span class="sm-lab">Smoothing</span>
+        <div class="seg"><button data-lvl="off" onclick="setSmoothing('off')">Off</button><button data-lvl="normal" onclick="setSmoothing('normal')">Normal</button><button data-lvl="extra" onclick="setSmoothing('extra')">Extra</button></div>
+      </div>
+      <button type="button" class="btn secondary" id="genAll" onclick="generateAll()">Generate result for all recordings</button>
+    </div>
+  </div>
+  <p class="lead" style="font-size:.82rem; margin:0 0 14px">A <b>result</b> shows your video, the avatar and the robot side by side, and gives you the robot's joint angles over time to download. It takes about 15 seconds per recording.</p>
+  <div class="rank-list">
+  {% for t in results %}
+  {% set c = t.score|round|int %}
+  {% set rec = rec_by_label.get(t.name) %}
+  <div class="rank-card {{ 'winner' if loop.first }}" data-take="{{ t.name|e }}" data-rid="{{ rec.id if rec else '' }}">
+    <div class="rk-main">
+      {% if rec and rec.thumbnail %}
+      <span class="thumb-wrap" onmouseenter="thumbHoverIn(this)" onmouseleave="thumbHoverOut(this)">
+        <img src="/projects/{{ meta.id }}/recordings/{{ rec.id }}/thumb.jpg" alt="" style="position:absolute; inset:0; width:100%; height:100%; object-fit:contain">
+        {% if rec.preview_clip %}<video muted loop preload="none" playsinline src="/projects/{{ meta.id }}/recordings/{{ rec.id }}/clip.mp4" style="position:absolute; inset:0; width:100%; height:100%; object-fit:contain; opacity:0; transition:opacity .15s"></video>{% endif %}
+      </span>
+      {% endif %}
+      <div class="ring"><svg viewBox="0 0 60 60">
+        <circle class="track" cx="30" cy="30" r="24"></circle>
+        <circle class="fill" cx="30" cy="30" r="24" stroke-dasharray="150.8" stroke-dashoffset="{{ (150.8*(1-c/100))|round(2) }}"></circle>
+      </svg><div class="num">{{ c }}</div></div>
+      <div class="rk-body">
+        <div class="title-row"><span class="nm" data-rid="{{ rec.id if rec else '' }}">{{ rec.label if rec else t.name }}</span>
+          {% if rec %}<button type="button" class="icon-btn rn-btn" title="Rename this recording" onclick="renameTake(this, '{{ rec.id }}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4 12.5-12.5z"/></svg></button>{% endif %}
+          {% if loop.first %}<span class="badge-win">best recording</span>{% endif %}</div>
+        <div class="cat-rows">
+          {% for key, label in [('input','Input'),('extract','Extract'),('agree','Agree')] %}
+            {% if t.categories[key] is not none %}
+            <div class="cat-row"><span>{{ label }}</span><div class="track"><div class="fill" style="width:{{ t.categories[key] }}%"></div></div><span class="val">{{ t.categories[key]|round|int }}%</span></div>
+            {% endif %}
+          {% endfor %}
+        </div>
+        {% if t.problems|reject('equalto','com_outside')|list %}
+        <div class="row" style="margin-top:9px; gap:6px">
+          {% for p in t.problems if p != 'com_outside' %}<span class="pill warn" title="{{ PILL_HINT.get(p, '') }}">{{ p.replace('_',' ') }}</span>{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      <div class="rk-side">
+        <div class="rk-act" data-act></div>
+        {% if rec %}<button type="button" class="btn secondary sm rk-train" onclick="useForTraining('{{ rec.id }}')" title="Choose this dance for training. The button at the bottom of the page then builds the training reference from it.">Use for training</button>{% endif %}
+      </div>
+    </div>
+    <div class="pm" data-pm></div>
+    <div class="res-panel" data-panel style="display:none"></div>
+  </div>
+  {% endfor %}
+  </div>
+
+</div>
+
+<script>
+
+async function renameTake(btn, rid) {
+  const row = btn.closest('.title-row'), nm = row.querySelector('.nm');
+  const old = nm.textContent.trim();
+  const inp = document.createElement('input');
+  inp.type = 'text'; inp.value = old; inp.className = 'rn-input'; inp.maxLength = 80;
+  nm.style.display = 'none'; btn.style.display = 'none'; nm.after(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    const v = inp.value.trim();
+    inp.remove(); nm.style.display = ''; btn.style.display = '';
+    if (!save || !v || v === old) return;
+    const r = await fetch(`/projects/${PID}/recordings/${rid}/rename`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label: v})});
+    if (!r.ok) { appAlert('Could not rename.'); return; }
+    const d = await r.json();
+    document.querySelectorAll(`.nm[data-rid="${rid}"]`).forEach(e => e.textContent = d.label);   // every place the name is shown
+  };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
+  inp.addEventListener('blur', () => finish(true));
+}
+const PID = {{ meta.id|tojson }};
+const BEST = {{ results[0].name|tojson }};
+let RES = {supported: true, why: '', takes: {}, smoothing: 'normal'};
+const pctText = (s) => s && s.pct ? ` (${Math.round(s.pct)}%)` : '';
+const q = (t) => encodeURIComponent(t);
+const eh = (t) => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function loadStatus() {
+  try { RES = await (await fetch(`/projects/${PID}/results/status`)).json(); } catch (e) { return false; }
+  let busy = false;
+  document.querySelectorAll('.rank-card').forEach(card => { busy = renderCard(card) || busy; });
+  document.getElementById('genAll').disabled = !RES.supported;
+  document.querySelectorAll('#smCtl [data-lvl]').forEach(b => b.classList.toggle('on', b.dataset.lvl === RES.smoothing));
+  edInitBoxes();
+  return busy;
+}
+function renderCard(card) {
+  const name = card.dataset.take, s = RES.takes[name] || {state: 'none'};
+  const act = card.querySelector('[data-act]'), panel = card.querySelector('[data-panel]');
+  const isBest = name === BEST;
+  let busy = false;
+  if (!RES.supported) {
+    act.innerHTML = `<button class="btn secondary" disabled title="${eh(RES.why)}">Generate result</button>`;
+    panel.style.display = isBest ? '' : 'none';
+    panel.innerHTML = isBest ? `<div class="res-note"><b>Cannot make a result for this robot yet.</b> ${eh(RES.why)} Pick Unitree G1 or H1 on the Preview step to see one.</div>` : '';
+    return false;
+  }
+  if (s.state === 'stale') {
+    act.innerHTML = `<button class="btn ${isBest ? '' : 'secondary'}" onclick="gen('${name.replace(/'/g, "\\'")}', true)">Generate result</button>`;
+    panel.style.display = ''; panel.innerHTML = s.why === 'rule' ? `<div class="res-note"><b>Foot rule improved.</b> Small hops and jumps are now kept instead of being pressed down to the floor. Generate this result again (about 20 seconds) to see them.</div>` : s.why === 'marks' ? `<div class="res-note"><b>New: floor marks.</b> The robot video now shows where the robot started, its path and its centre of mass on the floor. Generate this result again (about 20 seconds) to see them.</div>` : s.why === 'ground' ? `<div class="res-note"><b>Feet-on-floor setting changed.</b> Generate this result again (about 20 seconds) to apply it.</div>` : s.why === 'retarget' ? `<div class="res-note"><b>Retargeting settings changed.</b> Generate this result again (about 20 seconds) to apply them.</div>` : `<div class="res-note"><b>Smoothing changed.</b> This result was made with <b>${eh(s.made_with)}</b> smoothing; you now have <b>${eh(s.wanted)}</b>. Generate it again (about 20 seconds) to see the difference.</div>`;
+    panel.dataset.shown = ''; return false;
+  }
+  if (s.state === 'none') {
+    act.innerHTML = `<button class="btn ${isBest ? '' : 'secondary'}" onclick="gen('${name.replace(/'/g, "\\'")}')">Generate result</button>`;
+    panel.style.display = 'none'; panel.innerHTML = '';
+  } else if (s.state === 'running') {
+    busy = true;
+    act.innerHTML = `<span class="res-state"><span class="spinner" style="width:14px;height:14px"></span>Working${pctText(s)}</span>`;
+    panel.style.display = '';
+    panel.innerHTML = `<div class="res-prog"><div class="bar"><i style="width:${s.pct || 3}%"></i></div><span>${eh(s.step || 'Working')}</span></div>`;
+  } else if (s.state === 'failed') {
+    act.innerHTML = `<button class="btn secondary" onclick="gen('${name.replace(/'/g, "\\'")}', true)">Try again</button>`;
+    panel.style.display = '';
+    panel.innerHTML = `<div class="res-note bad"><b>Could not make the result.</b> ${eh(s.error || 'Unknown error')}</div>`;
+  } else if (s.state === 'done') {
+    act.innerHTML = `<button class="btn secondary" onclick="toggleRes(this)">Hide result</button>`;
+    const key = RES.robot + RES.avatar + (s.t || 0);
+    if (panel.dataset.shown !== key) { panel.innerHTML = doneHtml(name, s); panel.dataset.shown = key; }
+    panel.style.display = panel.dataset.hidden ? 'none' : '';
+    act.querySelector('button').textContent = panel.dataset.hidden ? 'Show result' : 'Hide result';
+  }
+  return busy;
+}
+function toggleRes(btn) {
+  const panel = btn.closest('.rank-card').querySelector('[data-panel]');
+  if (panel.dataset.hidden) delete panel.dataset.hidden; else panel.dataset.hidden = '1';
+  panel.style.display = panel.dataset.hidden ? 'none' : '';
+  btn.textContent = panel.dataset.hidden ? 'Show result' : 'Hide result';
+}
+
+function smoothHtml(sm) {
+  const deg = (r) => Math.round(r * 180 / Math.PI), b = sm.before || {}, a = sm.after || {};
+  const lvl = {off: 'Off', normal: 'Normal', extra: 'Extra'}[sm.level] || 'Normal';
+  if (sm.level === 'off') return `<div class="res-smooth off" title="Smoothing is off: every frame is solved separately by GMR, so a joint can snap from one frame to the next.">
+    <span class="rs-tag">Smoothing off</span><span><b>${a.snap_frames ?? '-'}</b> frames where a joint snaps</span><span>biggest one-frame joint move <b>${deg(a.max_step_rad ?? 0)}&deg;</b></span></div>`;
+  const better = (a.snap_frames ?? 0) < (b.snap_frames ?? 0);
+  return `<div class="res-smooth" title="GMR alone solves every frame separately, so a joint can snap to a different solution from one frame to the next. Here every frame is kept close to the previous one (${lvl}). More smoothing means fewer snaps, but the robot may lag a little behind the dancer.">
+    <span class="rs-tag">Smoothing: ${lvl}</span>
+    <span><b>${b.snap_frames ?? '-'} &rarr; ${a.snap_frames ?? '-'}</b> frames where a joint snaps</span>
+    <span><b>${deg(b.max_step_rad ?? 0)}&deg; &rarr; ${deg(a.max_step_rad ?? 0)}&deg;</b> biggest one-frame joint move</span>
+    <em>${better ? 'Fewer snaps than plain GMR.' : 'About the same as plain GMR for this recording.'}</em>
+  </div>`;
+}
+
+// ---- edit the motion: speed, trim, 3D poses ----
+function edSegs(edit, dur) {
+  const tr = edit.trim || [0, dur], a = tr[0], b = tr[1], cuts = new Set([a, b]);
+  (edit.speed || []).forEach(s => [s.t0, s.t1].forEach(x => { if (x > a && x < b) cuts.add(x); }));
+  const pts = [...cuts].sort((x, y) => x - y), out = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const mid = (pts[i] + pts[i + 1]) / 2; let f = 1;
+    (edit.speed || []).forEach(s => { if (s.t0 <= mid && mid <= s.t1) f = s.factor; });
+    out.push([pts[i], pts[i + 1], f]);
+  }
+  return out;
+}
+function editHtml(name, m) {
+  const dur = m.source_seconds || 0, ed = m.edit || {}, q = name.replace(/'/g, "\\'");
+  const whole = (ed.speed || []).find(s => s.t0 <= 0.001 && s.t1 >= dur - 0.001), parts = (ed.speed || []).filter(s => s !== whole);
+  const tr = ed.trim || [0, dur];
+  const chips = parts.map((s, i) => `<span class="ed-chip">${s.t0.toFixed(1)}&ndash;${s.t1.toFixed(1)} s at ${Math.round(s.factor * 100)}% <button type="button" onclick="edDrop('${q}', ${i})" title="Remove">&times;</button></span>`).join('');
+  const can3d = RES.robot === 'unitree_g1';
+  const rid = (document.querySelector(`.rank-card[data-take="${name.replace(/"/g, '\\"')}"]`) || {dataset: {}}).dataset.rid || '';
+  return `<details class="ed-box" ${Object.keys(ed).length ? 'open' : ''} data-take="${eh(name)}" data-dur="${dur}" data-p99="${m.joint_speed_p99_rad_s || 0}">
+    <summary>&#9998; Edit this motion <em>speed, trim, poses</em></summary>
+    <div class="ed-body">
+      <p class="ed-lead">The dance is ready, but maybe it is too fast, too slow, or you want a different start or end. Change it here. Times below are seconds of the <b>original</b> motion (the one before any edit), <b>${dur.toFixed(1)} s</b> long.</p>
+      <div class="ed-row"><b>Speed of the whole dance</b>
+        <div class="ed-slide"><span>Slower</span><input id="edWhole" type="range" min="25" max="200" step="5" value="${whole ? Math.round(whole.factor * 100) : 100}" oninput="edPreview(this)"><span>Faster</span><output>${whole ? Math.round(whole.factor * 100) : 100}%</output></div>
+        <small>100% is the dancer's own speed. 50% is half as fast, 200% is twice as fast.</small></div>
+      <div class="ed-row"><b>Speed of just one part</b>
+        <div class="ed-part">from <input id="edP0" type="number" min="0" max="${dur}" step="0.1" value="0"> to <input id="edP1" type="number" min="0" max="${dur}" step="0.1" value="${Math.min(dur, 2).toFixed(1)}"> s at
+          <input id="edPF" type="number" min="25" max="400" step="5" value="60">%
+          <button type="button" class="btn secondary" onclick="edAdd('${q}')">Add this part</button></div>
+        <div class="ed-chips">${chips || '<small>No parts yet. Example: 3.0 to 4.0 s at 60% makes that second slower.</small>'}</div></div>
+      <div class="ed-row"><b>Cut the start and the end</b>
+        <div class="ed-part">keep from <input id="edT0" type="number" min="0" max="${dur}" step="0.1" value="${tr[0].toFixed(1)}"> to <input id="edT1" type="number" min="0" max="${dur}" step="0.1" value="${tr[1].toFixed(1)}"> s</div></div>
+      <div class="ed-say" id="edSay"></div>
+      <div class="ed-act"><button type="button" class="btn" onclick="edApply('${q}')">Apply and remake the result</button>
+        <button type="button" class="btn secondary" onclick="edReset('${q}')">Back to the original</button><span class="pm-fixmsg" id="edMsg"></span></div>
+      <div class="ed-row ed-3d"><b>Change poses by hand, in 3D</b>
+        ${can3d ? `<small>Opens the 3D editor: drag a hand or foot to a new pose, slow down or smooth a part. It works on the training reference, which is built from this recording with your fixes and edits.</small>
+          <div class="ed-act">${rid ? `<form method="post" action="/projects/${PID}/build" style="display:inline"><input type="hidden" name="recording_id" value="${rid}"><input type="hidden" name="then" value="editor"><button class="btn secondary" type="submit">Build the reference, then edit in 3D</button></form>` : ''}
+          ${HAS_REF && REF_TAKE === name ? `<a class="btn secondary" href="/projects/${PID}/editor">Open the 3D editor</a>` : ''}</div>`
+        : '<small>The 3D pose editor is available for the Unitree G1 only.</small>'}</div>
+    </div></details>`;
+}
+function edState(box) {
+  const dur = parseFloat(box.dataset.dur), whole = parseFloat(box.querySelector('#edWhole').value) / 100;
+  const parts = JSON.parse(box.dataset.parts || '[]');
+  const speed = []; if (Math.abs(whole - 1) > 0.001) speed.push({t0: 0, t1: dur, factor: whole});
+  parts.forEach(p => speed.push(p));
+  const t0 = parseFloat(box.querySelector('#edT0').value) || 0, t1 = parseFloat(box.querySelector('#edT1').value) || dur;
+  const edit = {speed}; if (t0 > 0.01 || t1 < dur - 0.01) edit.trim = [t0, t1];
+  return {edit, dur};
+}
+function edPreview(el) {
+  const box = el.closest('.ed-box'); el.parentElement.querySelector('output').textContent = el.value + '%'; edSay(box);
+}
+function edSay(box) {
+  const {edit, dur} = edState(box); const segs = edSegs(edit, dur);
+  const len = segs.reduce((s, [a, b, f]) => s + (b - a) / f, 0), fmax = Math.max(1, ...segs.map(s => s[2]));
+  const p99 = parseFloat(box.dataset.p99) || 0;
+  let txt = `The edited dance will last <b>${len.toFixed(1)} s</b> instead of ${dur.toFixed(1)} s.`;
+  if (fmax > 1.001 && p99) txt += ` The fastest joints may then move at about <b>${(p99 * fmax).toFixed(1)} rad/s</b>${p99 * fmax > 15 ? ' <span style="color:var(--warn)">(that is quick for a real robot)</span>' : ''}.`;
+  box.querySelector('#edSay').innerHTML = txt;
+}
+function edInitBoxes() {
+  document.querySelectorAll('.ed-box').forEach(box => {
+    if (box.dataset.ready) return; box.dataset.ready = '1';
+    const take = box.dataset.take, st = (RES.takes[take] || {}).summary || {}, dur = parseFloat(box.dataset.dur), ed = st.edit || {};
+    const whole = (ed.speed || []).find(s => s.t0 <= 0.001 && s.t1 >= dur - 0.001);
+    box.dataset.parts = JSON.stringify((ed.speed || []).filter(s => s !== whole));
+    ['#edT0', '#edT1'].forEach(sel => box.querySelector(sel).addEventListener('input', () => edSay(box)));
+    edSay(box);
+  });
+}
+function edAdd(name) {
+  const box = document.querySelector(`.ed-box[data-take="${CSS.escape(name)}"]`) || [...document.querySelectorAll('.ed-box')].find(b => b.dataset.take === name);
+  const t0 = parseFloat(box.querySelector('#edP0').value), t1 = parseFloat(box.querySelector('#edP1').value), f = parseFloat(box.querySelector('#edPF').value) / 100;
+  if (!(t1 - t0 >= 0.1) || !(f > 0)) { box.querySelector('#edMsg').textContent = 'Pick a part that is at least 0.1 s long.'; return; }
+  const parts = JSON.parse(box.dataset.parts || '[]'); parts.push({t0, t1, factor: f}); box.dataset.parts = JSON.stringify(parts);
+  box.querySelector('.ed-chips').innerHTML = parts.map((s, i) => `<span class="ed-chip">${s.t0.toFixed(1)}&ndash;${s.t1.toFixed(1)} s at ${Math.round(s.factor * 100)}% <button type="button" onclick="edDrop('${name.replace(/'/g, "\\'")}', ${i})" title="Remove">&times;</button></span>`).join('');
+  edSay(box);
+}
+function edDrop(name, i) {
+  const box = [...document.querySelectorAll('.ed-box')].find(b => b.dataset.take === name);
+  const parts = JSON.parse(box.dataset.parts || '[]'); parts.splice(i, 1); box.dataset.parts = JSON.stringify(parts);
+  box.querySelector('.ed-chips').innerHTML = parts.map((s, k) => `<span class="ed-chip">${s.t0.toFixed(1)}&ndash;${s.t1.toFixed(1)} s at ${Math.round(s.factor * 100)}% <button type="button" onclick="edDrop('${name.replace(/'/g, "\\'")}', ${k})" title="Remove">&times;</button></span>`).join('') || '<small>No parts yet.</small>';
+  edSay(box);
+}
+async function edSend(name, body) {
+  const r = await fetch(`/projects/${PID}/results/edit`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({take: name, ...body})});
+  if (!r.ok) { let m = 'Could not apply the edit.'; try { m = (await r.json()).detail || m; } catch (e) {} return m; }
+  afterFix(name); return '';
+}
+async function edApply(name) {
+  const box = [...document.querySelectorAll('.ed-box')].find(b => b.dataset.take === name), {edit} = edState(box);
+  box.querySelector('#edMsg').textContent = 'Applying…';
+  const err = await edSend(name, {trim: edit.trim || null, speed: edit.speed}); box.querySelector('#edMsg').textContent = err || 'Remaking the result…';
+}
+async function edReset(name) {
+  const box = [...document.querySelectorAll('.ed-box')].find(b => b.dataset.take === name);
+  box.querySelector('#edMsg').textContent = 'Applying…';
+  const err = await edSend(name, {trim: null, speed: []}); box.querySelector('#edMsg').textContent = err || 'Remaking the result…';
+}
+function doneHtml(name, s) {
+  const m = s.summary || {}, base = `/projects/${PID}/results/file?take=${q(name)}`;
+  const v = (k) => `${base}&kind=${k}&t=${Math.round(s.t || 0)}`;
+  const stat = (lab, val, tip) => `<div class="res-stat" title="${tip}"><b>${val}</b><span>${lab}</span></div>`;
+  return `<div class="res-grid">
+    <div class="res-vid" data-base="${base}">
+      <div class="vbox"><video id="v_${q(name)}" controls loop muted playsinline preload="metadata" src="${v('side_by_side')}"></video></div>
+      <div class="seg" role="tablist">
+        <button class="on" onclick="pickVid(this,'${v('side_by_side')}','side_by_side','all three')">All three</button>
+        <button onclick="pickVid(this,'${v('avatar')}','avatar','avatar only')">Avatar</button>
+        <button onclick="pickVid(this,'${v('robot')}','robot','robot only')">Robot</button>
+      </div>
+      <div class="floor-key"><i class="fk-start"></i>where the robot started <i class="fk-path"></i>its path <i class="fk-com"></i>centre of mass, straight below the body</div>
+    </div>
+    <div class="dl-row">
+      <span class="dl-lab">Download</span>
+      <a class="btn secondary sm" href="${base}&kind=csv&dl=1" title="One row per frame: time, the robot's base position and orientation, then one column for each of its ${m.joints ?? ''} joints (in radians).">&#8681; Joint angles (CSV)</a>
+      <a class="btn secondary sm" data-dlvideo href="${base}&kind=side_by_side&dl=1">&#8681; Video (all three)</a>
+      <a class="btn secondary sm" href="${base}&kind=summary&dl=1">&#8681; Summary</a>
+    </div>
+    <details class="res-details"><summary><span>Details</span><em>${m.joints ?? '-'} joints &middot; ${m.frames ?? '-'} frames &middot; ${m.frames_outside_joint_limits_pct ?? '-'}% out of limits &middot; peak ${m.joint_speed_p99_rad_s ?? '-'} rad/s</em></summary>
+      <div class="res-stats">
+        ${stat('Joints', m.joints ?? '-', 'Number of robot joints in the file')}
+        ${stat('Frames', m.frames ?? '-', 'One row per frame at 30 per second')}
+        ${stat('Out of limits', (m.frames_outside_joint_limits_pct ?? '-') + '%', 'Share of frames where a joint is outside its allowed range')}
+        ${stat('Peak speed', (m.joint_speed_p99_rad_s ?? '-') + ' rad/s', 'Fastest joint speed (99th percentile)')}
+      </div>
+      ${m.smoothing ? smoothHtml(m.smoothing) : ''}
+    </details>
+  </div>
+  ${editHtml(name, m)}`;
+}
+function pickVid(btn, url, kind, label) {
+  const box = btn.closest('.res-vid'); box.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b === btn));
+  const v = box.querySelector('video'); const t = v.currentTime; v.src = url; v.addEventListener('loadedmetadata', () => { v.currentTime = t; v.play().catch(() => {}); }, {once: true});
+  // the Video download follows the view you are looking at, so a student can take just the avatar or just the robot
+  const dl = btn.closest('.res-panel').querySelector('[data-dlvideo]');
+  dl.href = `${box.dataset.base}&kind=${kind}&dl=1`; dl.innerHTML = `&#8681; Video (${label})`;
+}
+
+async function setSmoothing(level) {
+  if (level === RES.smoothing) return;
+  const r = await fetch(`/projects/${PID}/preview`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({smoothing: level})});
+  if (!r.ok) { appAlert('Could not change the smoothing.'); return; }
+  const done = Object.entries(RES.takes).filter(([k, v]) => v.state === 'done' || v.state === 'stale').map(([k]) => k);
+  RES.smoothing = level;
+  document.querySelectorAll('#smCtl [data-lvl]').forEach(b => b.classList.toggle('on', b.dataset.lvl === level));
+  if (done.length && await appConfirm(`Remake ${done.length} result${done.length > 1 ? 's' : ''} with ${level} smoothing now? (about 20 seconds each)`, 'Remake the results?', 'Remake')) { await post(done, true); }
+  else await poll();
+}
+async function gen(name, force) { await post([name], force); }
+async function generateAll() {
+  const names = [...document.querySelectorAll('.rank-card')].map(c => c.dataset.take);
+  await post(names, false);
+}
+async function post(takes, force) {
+  const r = await fetch(`/projects/${PID}/results/generate`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({takes, force: !!force})});
+  if (!r.ok) { let m = 'Could not start.'; try { m = (await r.json()).detail || m; } catch (e) {} appAlert(m); return; }
+  poll();
+}
+
+// ---- problem moments ----
+const HAS_REF = {{ 'true' if meta.reference else 'false' }};
+const REF_TAKE = {{ ref_take|tojson }};
+const PROJ_STATUS = {{ meta.status|tojson }};
+const REF_FRESH = {{ ref_fresh|tojson }};          // recordings the training reference is already built from, unchanged since
+// "Open Edit": the 3D editor works on the project's training reference, which is built from ONE dance at a time.
+// For that dance it opens the editor; for any other dance it offers to build the reference from it first.
+function openEditHtml(name, cls = 'btn secondary pm-edit') {
+  const card = document.querySelector(`.rank-card[data-take="${name.replace(/"/g, '\\"')}"]`), rid = card && card.dataset.rid;
+  if (HAS_REF && REF_TAKE === name) return `<a class="${cls}" href="/projects/${PID}/editor" title="Change poses by hand in 3D">Open Edit &rarr;</a>`;
+  if (!rid) return '';
+  return `<button type="button" class="${cls}" onclick="buildThenEdit('${rid}', '${name.replace(/'/g, "\\'")}')" title="The 3D editor works on a training reference. Build it from this dance first.">Build reference &amp; edit &rarr;</button>`;
+}
+// "Use for training" only SELECTS a dance. The button at the bottom of the page ("Build training reference from ...")
+// then builds from the selected one. The best recording is selected until you choose another.
+const PICK_KEY = 'trainPick_' + PID;
+function pickTraining(rid) {
+  const cards = [...document.querySelectorAll('.rank-card')].filter(c => c.dataset.rid);
+  const card = cards.find(c => c.dataset.rid === rid) || cards[0];
+  if (!card) return;
+  rid = card.dataset.rid;
+  cards.forEach(c => {
+    const on = c === card;
+    c.classList.toggle('picked', on);
+    const b = c.querySelector('.rk-train');
+    if (b) { b.classList.toggle('on', on); b.innerHTML = on ? '&#10003; Selected for training' : 'Use for training'; b.setAttribute('aria-pressed', on); }
+  });
+  const label = (card.querySelector('.title-row .nm') || {}).textContent || card.dataset.take;
+  const inp = document.getElementById('buildRid'), nm = document.getElementById('buildName');
+  if (inp) inp.value = rid;
+  if (nm) { nm.dataset.rid = rid; nm.textContent = label; }
+  const fresh = REF_FRESH.includes(rid);
+  const pre = document.getElementById('buildPre'), note = document.getElementById('buildNote');
+  if (pre) pre.textContent = fresh ? 'Go to training with' : 'Build training reference from';
+  if (note) note.textContent = fresh ? 'Already prepared: no waiting.' : 'Takes a few minutes.';
+  try { localStorage.setItem(PICK_KEY, rid); } catch (e) {}
+}
+function useForTraining(rid) { pickTraining(rid); }
+window.addEventListener('DOMContentLoaded', () => { let r = ''; try { r = localStorage.getItem(PICK_KEY) || ''; } catch (e) {} pickTraining(r); });
+async function buildThenEdit(rid, name) {
+  const msg = HAS_REF && REF_TAKE ? `The 3D editor works on the training reference, and that is built from one dance at a time. It is now built from "${REF_TAKE}". Build it from "${name}" instead? This takes a while. The other reference stays on disk, but this dance becomes the one you train.`
+                                  : `The 3D editor works on the training reference. Build it from "${name}" now? This takes a while; the editor opens when it is ready.`;
+  if (!await appConfirm(msg, 'Build the reference first?', 'Build reference')) return;
+  const f = document.createElement('form'); f.method = 'post'; f.action = `/projects/${PID}/build`;
+  f.innerHTML = `<input type="hidden" name="recording_id" value="${rid}"><input type="hidden" name="then" value="editor">`; document.body.appendChild(f); f.submit();
+}
+function fmtT(t) { return t.toFixed(1) + ' s'; }
+async function loadMomentsFor(card) {
+  const name = card.dataset.take, box = card.querySelector('[data-pm]');
+  if (!box.innerHTML) box.innerHTML = '<span class="pm-wait"><span class="spinner" style="width:12px;height:12px"></span>Checking for problem moments</span>';
+  let d;
+  try { d = await (await fetch(`/projects/${PID}/results/moments?take=${q(name)}`)).json(); } catch (e) { box.innerHTML = ''; return; }
+  const open = [...box.querySelectorAll('.pm-fold')].map(g => g.open);   // keep which groups were open
+  const histOpen = box.querySelector('.pm-hist') && box.querySelector('.pm-hist').style.display !== 'none';
+  box.innerHTML = renderMoments(name, d);
+  box.querySelectorAll('.pm-fold').forEach((g, i) => { if (open[i] !== undefined) g.open = open[i]; });
+  if (histOpen && box.querySelector('.pm-hist')) box.querySelector('.pm-hist').style.display = '';
+}
+function loadMoments() { document.querySelectorAll('.rank-card').forEach(loadMomentsFor); }
+function renderMoments(name, d) {
+  if (d.state !== 'ok') {
+    return d.state === 'needs_result' ? `<div class="pm-head muted"><b>Problem moments</b><span>${eh(d.why)}</span></div>`
+         : `<div class="pm-head muted"><b>Problem moments</b><span>${eh(d.why || 'Could not check this recording.')}</span></div>`;
+  }
+  const list = d.moments || [];
+  const canEdit = d.robot === 'unitree_g1';
+  const editBtn = !canEdit ? '' : openEditHtml(name);
+  if (!list.length) return `<div class="pm-head ok"><b>Problem moments</b><span>&#10003; Nothing found with these thresholds. You can still change any pose by hand.</span>${editBtn}</div>${limitsHtml(d)}`;
+  const q_ = name.replace(/'/g, "\\'");
+  const fixable = list.filter(m => m.kind !== 'mismatch'), check = list.filter(m => m.kind === 'mismatch');
+  const dot = (m) => `<i class="pm-dot ${m.severity}" title="${m.severity === 'high' ? 'Serious' : 'Worth a look'}"></i>`;
+  const row = (m, can) => `<div class="pm-row ${m.severity}" title="${eh(m.hint)}" data-m="${eh(JSON.stringify({kind: m.kind, t0: m.t0, t1: m.t1, joints: m.joints, label: m.label, sides: m.sides}))}">
+      ${dot(m)}<span class="pm-time">${fmtT(m.t0)}${m.t1 - m.t0 > 0.15 ? '&ndash;' + fmtT(m.t1) : ''}</span>
+      <span class="pm-what"><b>${eh(m.title)}</b><em>${eh(m.detail)}</em></span>
+      <span class="pm-btns"><button type="button" class="btn secondary" onclick="showMoment('${q_}', ${m.t0}, ${m.t1})">&#9654; Show</button>
+        ${can ? `<button type="button" class="btn" onclick="applyOne(this, '${q_}')">&#128295; Fix</button>` : ''}</span>
+    </div>`;
+  const dur = d.duration || 1;
+  const marks = list.map(m => `<i class="pm-mk ${m.severity}" style="left:${(m.t0 / dur * 100).toFixed(2)}%; width:${Math.max(0.9, (m.t1 - m.t0) / dur * 100).toFixed(2)}%" title="${eh(m.title)} (${fmtT(m.t0)})" onclick="showMoment('${q_}', ${m.t0}, ${m.t1})"></i>`).join('');
+  const strBtn = (k, label) => `<button type="button" data-s="${k}" class="${PM_STRENGTH === k ? 'on' : ''}" onclick="pmStrength(this, '${k}')">${label}</button>`;
+  const info = `<span class="pm-info" tabindex="0" onclick="event.preventDefault(); event.stopPropagation()">&#9432;<span class="pm-tip"><b>Fix</b> smooths a sudden jump or too-fast move, straightens a turned chest and eases a joint away from its limit. Your fixes also go into the joint-angle download and the training reference. <b>Undo all</b> in History restores the original.<br><b>Strength</b>: Gentle changes the motion least and may leave a small snap; Normal is the usual choice; Strong is the smoothest but changes the motion most (fast moves get slower).<br>The dot shows how big the problem is: red serious, yellow worth a look.</span></span>`;
+  const fixBlock = !fixable.length ? '' : `<details class="pm-block pm-fold"><summary><b>Fix for me</b><span>${fixable.length}</span><em>Smooth jumps, fast moves and joint limits automatically</em>${info}</summary>
+      <div class="pm-list">${fixable.map(m => row(m, true)).join('')}</div>
+      <div class="pm-all"><span class="pm-allsel">Strength <span class="seg">${strBtn('gentle', 'Gentle')}${strBtn('normal', 'Normal')}${strBtn('strong', 'Strong')}</span></span>
+        <span class="pm-allmsg"></span><button type="button" class="btn" data-pmall onclick="applyAll(this, '${q_}')">&#128295; Apply all fixes (${fixable.length})</button></div></details>`;
+  const checkBlock = !check.length ? '' : `<details class="pm-block pm-fold pm-check"><summary><b>Check yourself</b><span>${check.length}</span><em>No automatic fix: the robot's pose differs from the dancer's here</em></summary>
+      <p class="pm-checknote">Either the pose is out of the robot's reach, or an earlier fix slowed the move down. Use <b>Open Edit</b> above to re-pose it by hand.</p>
+      <div class="pm-list">${check.map(m => row(m, false)).join('')}</div></details>`;
+  const nSerious = list.filter(m => m.severity === 'high').length;
+  return `<div class="pm-top">
+      <div class="pm-title"><b>Problem moments <span class="pm-count ${nSerious ? 'bad' : ''}">${list.length}</span></b>
+        ${(d.fixes || []).length ? `<button type="button" class="pm-applied" onclick="toggleHist(this)">&#10003; ${d.fixes.length} fix${d.fixes.length > 1 ? 'es' : ''} applied <u>History</u></button>` : ''}</div>
+      ${editBtn}
+    </div>
+    ${histHtml(name, d.fixes || [])}
+    <div class="pm-tl" title="Click a marker to watch that moment"><span class="pm-end">0 s</span><div class="pm-bar">${marks}</div><span class="pm-end">${dur.toFixed(1)} s</span></div>
+    ${fixBlock}${checkBlock}${limitsHtml(d)}`;
+}
+let PM_STRENGTH = 'normal';
+function pmStrength(btn, k) { PM_STRENGTH = k; btn.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn)); }
+
+// ---- what counts as a problem: the user's own thresholds (the recommended ones are the defaults) ----
+let PM_LIM_OPEN = false;
+const LIM_ROWS = [
+  ['jump', 'Sudden jump', '°/frame', 'A joint moves this far between two video frames.', 1],
+  ['fast', 'Too fast', 'rad/s', 'A joint stays this fast for a few frames.', 1],
+  ['twist', 'Turned chest', '°', 'The chest is turned this far from the dancer\'s.', 1],
+  ['limit', 'Stuck at the limit', 's', 'A joint stays pressed against its end stop this long.', 0.1],
+  ['chest', 'Chest points elsewhere', '°', 'Chest direction differs from the dancer\'s. Review only.', 1],
+  ['arms', 'Arms point elsewhere', '°', 'An arm differs from the dancer\'s arm. Review only.', 1]];
+function limDirty(inp) { inp.closest('.lim-field').classList.toggle('chg', String(parseFloat(inp.value)) !== inp.dataset.rec); }
+function limitsHtml(d) {
+  const L = d.limits || {}, D = d.defaults || {};
+  if (!Object.keys(D).length) return '';
+  const cell = (k, f, unit, step) => `<span class="lim-cell"><span class="lim-field ${L[k][f] !== D[k][f] ? 'chg' : ''}"><input type="number" step="${step}" data-f="${f}" data-rec="${D[k][f]}" value="${L[k][f]}" oninput="limDirty(this)"><em>${unit}</em></span><small>recommended ${D[k][f]}</small></span>`;
+  const rows = LIM_ROWS.map(([k, title, unit, help, step]) => `<div class="lim-row" data-k="${k}">
+      <div class="lim-t"><b>${title}</b><small>${help}</small></div>${cell(k, 'watch', unit, step)}${cell(k, 'serious', unit, step)}</div>`).join('');
+  return `<details class="pm-limits" ${PM_LIM_OPEN ? 'open' : ''} ontoggle="PM_LIM_OPEN = this.open">
+    <summary>What counts as a problem? ${d.customised ? '<span class="lim-chip">changed</span>' : '<span class="lim-chip ok">recommended</span>'}</summary>
+    <p class="lim-lead">Choose how big a problem must be to be listed. The recommended values come from our own tests. This only changes the list, never your motion, and it applies to every recording of this project.</p>
+    <div class="lim-head"><span></span><span><i class="pm-dot"></i>Worth a look from</span><span><i class="pm-dot high"></i>Serious from</span></div>
+    ${rows}
+    <div class="lim-act"><button type="button" class="btn" onclick="saveLimits(this)">Apply</button><button type="button" class="btn secondary" onclick="resetLimits()">Back to recommended</button><span class="lim-msg"></span></div>
+  </details>`;
+}
+async function saveLimits(btn) {
+  const box = btn.closest('.pm-limits'), limits = {};
+  box.querySelectorAll('.lim-row').forEach(r => { limits[r.dataset.k] = {}; r.querySelectorAll('input').forEach(i => { limits[r.dataset.k][i.dataset.f] = parseFloat(i.value); }); });
+  const msg = box.querySelector('.lim-msg');
+  try { const r = await fetch(`/projects/${PID}/results/limits`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({limits})});
+    if (!r.ok) throw new Error('Could not save'); msg.textContent = 'Checking again…'; PM_LIM_OPEN = true; loadMoments(); }
+  catch (e) { msg.textContent = e.message; }
+}
+async function resetLimits() {
+  await fetch(`/projects/${PID}/results/limits`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({reset: true})});
+  PM_LIM_OPEN = true; loadMoments();
+}
+
+
+// ---- fix history ----
+const STRNAME = (s, k) => k === 'mismatch' ? (s <= 0.06 ? 'Partly' : s <= 0.11 ? 'Mostly' : 'Fully') : (s <= 0.06 ? 'Gentle' : s <= 0.11 ? 'Normal' : 'Strong');
+const KINDNAME = {jump: 'Sudden jump', fast: 'Too fast', limit: 'Stuck at the limit', twist: 'Turned chest', mismatch: 'Match the dancer'};
+function jointsLabel(js) {
+  const parts = new Set(js.map(j => j.replace(/_joint$/, '').replace(/^(left|right)_/, '')));
+  const sides = new Set(js.map(j => j.startsWith('left') ? 'left' : j.startsWith('right') ? 'right' : ''));
+  const sd = sides.has('left') && sides.has('right') ? 'Both' : sides.has('left') ? 'Left' : sides.has('right') ? 'Right' : '';
+  const grp = [...new Set([...parts].map(p => p.split('_')[0]))].join(', ');
+  return (sd ? sd + ' ' : '') + grp;
+}
+function ago(t) {
+  if (!t) return 'earlier';
+  const s = Date.now() / 1000 - t; if (s < 90) return 'just now'; if (s < 5400) return Math.round(s / 60) + ' min ago';
+  if (s < 129600) return Math.round(s / 3600) + ' h ago'; return Math.round(s / 86400) + ' days ago';
+}
+function histHtml(name, fixes) {
+  if (!fixes.length) return '';
+  const rows = fixes.map((f, i) => `<div class="pm-hrow">
+      <span class="pm-hn">#${i + 1}</span>
+      <span class="pm-ht">${fmtT(f.t0)}&ndash;${fmtT(f.t1)}</span>
+      <span class="pm-hw"><b>${eh(KINDNAME[f.kind] || f.kind)}</b> &middot; ${eh(jointsLabel(f.joints))}<em>${ago(f.at)}</em></span>
+      ${f.kind === 'twist' ? '<span class="pm-str-na">Auto</span>' : `<select onchange="updateFix('${name.replace(/'/g, "\\'")}', ${i}, this.value)" title="Change how strongly this fix works (the result is remade)">
+        ${[0.05, f.kind === 'limit' ? 0.08 : 0.1, f.kind === 'limit' ? 0.12 : 0.2].map((v, k) => `<option value="${v}" ${STRNAME(f.strength, f.kind) === (f.kind === 'mismatch' ? ['Partly', 'Mostly', 'Fully'] : ['Gentle', 'Normal', 'Strong'])[k] ? 'selected' : ''}>${(f.kind === 'mismatch' ? ['Partly', 'Mostly', 'Fully'] : ['Gentle', 'Normal', 'Strong'])[k]}</option>`).join('')}</select>`}
+      <button type="button" class="btn secondary" onclick="showMoment('${name.replace(/'/g, "\\'")}', ${f.t0}, ${f.t1})">&#9654; View</button>
+      <button type="button" class="btn secondary" onclick="removeFix('${name.replace(/'/g, "\\'")}', ${i})">Remove</button>
+    </div>`).join('');
+  return `<div class="pm-hist" style="display:none"><div class="pm-hhead"><b>Fix history</b><span>Every fix you applied, oldest first. <i>View</i> plays that moment; <i>Remove</i> undoes only that fix.</span></div>${rows}
+    <div class="pm-hfoot"><button type="button" onclick="resetFixes('${name.replace(/'/g, "\\'")}')">Remove all ${fixes.length} fixes</button></div></div>`;
+}
+function toggleHist(btn) { const h = btn.closest('[data-pm]').querySelector('.pm-hist'); if (h) h.style.display = h.style.display === 'none' ? '' : 'none'; }
+function openHistory(btn, i) {
+  const box = btn.closest('[data-pm]'), h = box.querySelector('.pm-hist');
+  if (!h) return;
+  h.style.display = '';
+  const row = h.querySelectorAll('.pm-hrow')[i];
+  if (row) { row.scrollIntoView({behavior: 'smooth', block: 'center'}); row.classList.add('pm-hflash'); setTimeout(() => row.classList.remove('pm-hflash'), 2200); }
+}
+async function updateFix(name, index, strength) {
+  const r = await fetch(`/projects/${PID}/results/fix/update`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({take: name, index, strength: parseFloat(strength)})});
+  if (!r.ok) { appAlert('Could not change that fix.'); return; }
+  afterFix(name);
+}
+async function removeFix(name, index) {
+  const r = await fetch(`/projects/${PID}/results/fix/remove`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({take: name, index})});
+  if (!r.ok) { appAlert('Could not remove that fix.'); return; }
+  afterFix(name);
+}
+function pmBox(el) { return el.closest('[data-pm]'); }
+function rowFix(row) {
+  const m = JSON.parse(row.dataset.m), k = ['gentle', 'normal', 'strong'].indexOf(PM_STRENGTH);
+  m.strength = (m.kind === 'limit' ? [0.05, 0.08, 0.12] : [0.05, 0.1, 0.2])[k < 0 ? 1 : k]; return m;
+}
+async function sendFixes(name, fixes, btn, msg) {
+  btn.disabled = true; msg.textContent = 'Fixing…';
+  const r = await fetch(`/projects/${PID}/results/fix`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({take: name, fixes})});
+  if (!r.ok) { let t = 'Could not apply the fix.'; try { t = (await r.json()).detail || t; } catch (e) {} msg.textContent = t; btn.disabled = false; return; }
+  msg.textContent = fixes.length + ' fix' + (fixes.length > 1 ? 'es' : '') + ' applied. Remaking the result…';
+  afterFix(name);
+}
+function applyOne(btn, name) {
+  const row = btn.closest('.pm-row'); sendFixes(name, [rowFix(row)], btn, pmBox(btn).querySelector('.pm-allmsg'));
+}
+function applyAll(btn, name) {
+  const box = pmBox(btn), fixes = [...box.querySelectorAll('.pm-block:not(.pm-check) .pm-row')].map(rowFix);
+  if (!fixes.length) return;
+  sendFixes(name, fixes, btn, box.querySelector('.pm-allmsg'));
+}
+async function resetFixes(name) {
+  if (!await appConfirm('Remove every fix on this recording and go back to the original motion?', 'Undo all fixes?', 'Undo all', true)) return;
+  const r = await fetch(`/projects/${PID}/results/fix/reset`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({take: name})});
+  if (!r.ok) { appAlert('Could not undo the fixes.'); return; }
+  afterFix(name);
+}
+// after a fix the result video is remade (about 15 s); refresh the moments now and again when it is ready
+async function afterFix(name) {
+  const card = [...document.querySelectorAll('.rank-card')].find(c => c.dataset.take === name);
+  loadMomentsFor(card); poll();
+  for (let i = 0; i < 60; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    const st = await (await fetch(`/projects/${PID}/results/status`)).json();
+    const s = st.takes[name] || {};
+    if (s.state === 'done' || s.state === 'failed') { loadMomentsFor(card); poll(); return; }
+  }
+}
+function showMoment(name, t0, t1) {
+  const card = [...document.querySelectorAll('.rank-card')].find(c => c.dataset.take === name);
+  const panel = card && card.querySelector('[data-panel]');
+  const v = panel && panel.querySelector('video');
+  if (!v) { gen(name).then(() => { appAlert('The result is being made (about 15 seconds). Press Show again when it is ready.'); }); return; }
+  panel.style.display = ''; delete panel.dataset.hidden;
+  const btn = card.querySelector('[data-act] button'); if (btn) btn.textContent = 'Hide result';
+  const a = Math.max(0, t0 - 0.5), b = t1 + 0.5;
+  v.muted = true; v.loop = false; v.currentTime = a; v.play().catch(() => {});
+  const stop = () => { if (v.currentTime >= b) { v.pause(); v.removeEventListener('timeupdate', stop); } };
+  v.addEventListener('timeupdate', stop);
+  v.scrollIntoView({behavior: 'smooth', block: 'center'});
+}
+let _pt = null;
+async function poll() {
+  clearTimeout(_pt);
+  const busy = await loadStatus();
+  if (busy) _pt = setTimeout(poll, 1500);
+}
+poll();
+loadMoments();
+</script>
+
+<div class="card big-preview" id="bigPreviewCard" style="display:none">
+  <video id="bigPreviewVideo" controls loop playsinline></video>
+  <div class="cap" id="bigPreviewLabel"></div>
+</div>
+
+<div class="row" style="justify-content:flex-end">
+  <form method="post" action="/projects/{{ meta.id }}/build">
+    <input type="hidden" name="recording_id" id="buildRid" value="{{ best_rec.id if best_rec else '' }}">
+    <button class="btn" type="submit" style="display:inline-block"><span id="buildPre">{{ 'Go to training with' if best_rec and best_rec.id in ref_fresh else 'Build training reference from' }}</span> "<span class="nm" id="buildName" data-rid="{{ best_rec.id if best_rec else '' }}">{{ best_rec.label if best_rec else results[0].name }}</span>" &rarr;</button>
+    <small id="buildNote" class="bld-note">{{ 'Already prepared: no waiting.' if best_rec and best_rec.id in ref_fresh else 'Takes a few minutes.' }}</small>
+  </form>
+</div>
+
+<div class="card mg-card">
+  <div class="mg-head">
+    <span class="mg-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="7" width="8" height="10" rx="2"/><rect x="13.5" y="7" width="8" height="10" rx="2"/><path d="M10.5 12h3"/></svg></span>
+    <div>
+      <h3 class="title" style="font-size:1rem; margin:0 0 2px">Combine recordings into one longer dance</h3>
+      <p class="lead" style="font-size:.82rem; margin:0">Join two or more rated recordings end to end, with a short smooth transition at each join, so one policy can learn a longer routine.</p>
+    </div>
+  </div>
+  <form method="post" action="/projects/{{ meta.id }}/merge" id="mergeForm" onsubmit="mgSubmit(this); return false;">
+    <div class="mg-list" id="mgList">
+      {% for t in results %}
+      {% set rec = rec_by_label.get(t.name) %}
+      <div class="mg-row">
+        <label class="mg-pick">
+          <input type="checkbox" value="{{ rec.id if rec else '' }}" onchange="mgToggle(this)">
+          <span class="mg-box"><i>&#10003;</i></span>
+          {% if rec and rec.thumbnail %}<span class="mg-thumb"><img src="/projects/{{ meta.id }}/recordings/{{ rec.id }}/thumb.jpg" alt=""></span>{% endif %}
+          <span class="mg-name nm" data-rid="{{ rec.id if rec else '' }}">{{ rec.label if rec else t.name }}</span>
+          <span class="mg-score">score {{ t.score|round|int }}</span>
+        </label>
+        <span class="mg-order"></span>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="mg-tip">Tick the recordings in the order you want. The first one you tick is Part 1, the next is Part 2, and so on.</p>
+    <div class="mg-foot">
+      <span class="mg-hint" id="mgHint">Tick at least 2 recordings.</span>
+      <span class="mg-actions"><button type="button" class="btn secondary" id="mgClear" onclick="mgClear()" style="display:none">Clear</button><button class="btn" type="submit" id="mgBtn" disabled>Merge into one dance &rarr;</button></span>
+    </div>
+  </form>
+  <p class="sync-note" style="margin:10px 0 0">The merged dance appears in <b>Merged dances</b>, the box right below, where you can build a training reference from it.</p>
+</div>
+
+<script>
+const MG_HINT = 'Tick at least 2 recordings.';
+let mgOrder = [];   // ticked boxes, in the order they were ticked
+function mgToggle(cb) {
+  mgOrder = mgOrder.filter(x => x !== cb);
+  if (cb.checked) mgOrder.push(cb);
+  mgUpdate();
+}
+function mgUpdate() {
+  document.querySelectorAll('.mg-row').forEach(r => {
+    const cb = r.querySelector('input'), i = mgOrder.indexOf(cb);
+    r.classList.toggle('on', i >= 0);
+    r.querySelector('.mg-order').textContent = i >= 0 ? ('Part ' + (i + 1)) : '';
+  });
+  const n = mgOrder.length;
+  document.getElementById('mgBtn').disabled = n < 2;
+  document.getElementById('mgClear').style.display = n ? '' : 'none';
+  document.getElementById('mgHint').textContent = n < 2 ? MG_HINT : n + ' recordings ticked, joined in the order shown.';
+}
+async function removeMerged(id, btn) {
+  const name = btn.closest('.md-row').querySelector('.md-info b').textContent;
+  if (!await appConfirm(`Remove the merged dance "${name}"? The recordings it was made from are not touched. A training reference that was already built from it stays, and you can merge again at any time.`, 'Remove this merged dance?', 'Remove', true)) return;
+  const r = await fetch(`/projects/${PID}/merged/remove`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({recording_id: id})});
+  if (!r.ok) { let m = 'Could not remove it.'; try { m = (await r.json()).detail || m; } catch (e) {} appAlert(m); return; }
+  const row = btn.closest('.md-row'); row.remove();
+  const body = document.getElementById('mdBody');
+  if (!body.querySelector('.md-row')) { const e = body.querySelector('.empty'); if (e) e.style.display = ''; else body.insertAdjacentHTML('beforeend', '<p class="empty" style="margin:0">None yet. When you merge recordings above, the new dance appears here.</p>'); }
+}
+function mgClear() { mgOrder.forEach(cb => { cb.checked = false; }); mgOrder = []; mgUpdate(); }
+async function mgSubmit(form) {
+  if (mgOrder.length < 2) return;
+  // send the ids in the order they were ticked (that is what the server joins them in); the page is not reloaded
+  const fd = new FormData(); mgOrder.forEach(cb => fd.append('recording_ids', cb.value));
+  const btn = document.getElementById('mgBtn'); btn.disabled = true;
+  let r; try { r = await fetch(form.action, {method: 'POST', body: fd, headers: {'X-Fetch': '1'}}); } catch (e) { r = null; }
+  if (!r || !r.ok) { appAlert('Could not start the merge. Try again.'); mgUpdate(); return; }
+  mgClear(); mdWaitRow(); mdWatch();
+  document.getElementById('merged').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+}
+// ---- merged dances: shown and updated in place, never with a page reload ----
+function mdWaitRow(msg) {
+  const body = document.getElementById('mdBody');
+  let w = document.getElementById('mdWait');
+  if (!w) { body.insertAdjacentHTML('afterbegin', '<div class="md-row md-wait" id="mdWait"><div class="spinner" style="width:16px;height:16px"></div><b></b></div>'); w = document.getElementById('mdWait'); }
+  w.querySelector('b').textContent = msg || 'Merging… the new dance appears here as soon as it is ready.';
+  const empty = body.querySelector('.empty'); if (empty) empty.style.display = 'none';
+}
+async function refreshMerged() {
+  const html = await (await fetch(location.pathname, {cache: 'no-store'})).text();
+  const nb = new DOMParser().parseFromString(html, 'text/html').getElementById('mdBody');
+  if (!nb) { mdWaitRow('The merge did not finish. See the message at the top of this page after reloading it.'); document.querySelector('#mdWait .spinner').style.display = 'none'; return; }
+  document.getElementById('mdBody').innerHTML = nb.innerHTML;
+}
+async function mdWatch() {
+  for (;;) {
+    await new Promise(r => setTimeout(r, 1500));
+    let d; try { d = await (await fetch(`/projects/${PID}/report/status`)).json(); } catch (e) { continue; }
+    if (d.status !== 'queued' && d.status !== 'merging') { await refreshMerged(); return; }
+  }
+}
+window.addEventListener('DOMContentLoaded', () => { if (document.getElementById('mdWait')) mdWatch(); });
+</script>
+{% set merged = meta.recordings|selectattr('status','equalto','merged')|list %}
+{% set names_by_id = {} %}{% for r in meta.recordings %}{% if names_by_id.update({r.id: r.label}) %}{% endif %}{% endfor %}
+<div class="card" id="merged">
+  <h3 class="title" style="font-size:1rem; margin-bottom:10px">Merged dances</h3>
+  <div id="mdBody">
+  {% if request.query_params.get('merging') and meta.status in ('queued', 'merging') %}
+  <div class="md-row md-wait" id="mdWait"><div class="spinner" style="width:16px;height:16px"></div><b>Merging&hellip; the new dance appears here as soon as it is ready.</b></div>
+  {% endif %}
+  {% if merged %}
+  {% for m in merged %}
+  <div class="md-row">
+    <div class="md-info">
+      <b>{{ m.label }}</b>
+      <span>Merged from {{ m.merged_from|length }} recordings, in this order:
+        {% for rid in m.merged_from %}<em>{{ loop.index }}. {{ names_by_id.get(rid, rid) }}</em>{% endfor %}</span>
+    </div>
+    <form method="post" action="/projects/{{ meta.id }}/build">
+      <input type="hidden" name="recording_id" value="{{ m.id }}">
+      <button class="btn secondary" type="submit">{{ 'Go to training with this' if m.id in ref_fresh else 'Build reference from this' }} &rarr;</button>
+    </form>
+    <button type="button" class="btn secondary md-remove" onclick="removeMerged('{{ m.id }}', this)" title="Remove this merged dance. The recordings it was made from stay.">Remove</button>
+  </div>
+  {% endfor %}
+  {% else %}
+  <p class="empty" style="margin:0">None yet. When you merge recordings above, the new dance appears here.</p>
+  {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

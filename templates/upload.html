@@ -1,0 +1,322 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2 class="title" style="display:flex; align-items:center; gap:8px">
+    {{ meta.name }}
+    <button type="button" class="icon-btn" title="Rename" onclick="renameProject('{{ meta.id }}', {{ meta.name|tojson|forceescape }})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4 12.5-12.5z"/></svg></button>
+  </h2>
+  <p class="lead" style="margin:0">Upload a few recordings of the <em>same</em> dance and the rater ranks them against each other, so you build on the best one.</p>
+  <div id="addRecordingForm" style="margin-top:16px">
+    <div class="guide-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); margin-bottom:14px">
+      <div class="guide-card cam-choice cam-active" id="addCam1" onclick="setAddCamCount(1)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault(); setAddCamCount(1);}" role="button" tabindex="0" style="cursor:pointer; padding:12px 14px">
+        <h3 style="margin-bottom:4px"><span class="pill ok" id="addCamPill1" style="font-size:.68rem">1 camera</span></h3>
+        <p class="lead" style="margin:0; font-size:.8rem">One video file for this take.</p>
+      </div>
+      <div class="guide-card cam-choice" id="addCam2" onclick="setAddCamCount(2)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault(); setAddCamCount(2);}" role="button" tabindex="0" style="cursor:pointer; padding:12px 14px">
+        <h3 style="margin-bottom:4px"><span class="pill muted" id="addCamPill2" style="font-size:.68rem">2 cameras</span></h3>
+        <p class="lead" style="margin:0; font-size:.8rem">Two angles of the same take, uploaded together.</p>
+      </div>
+      <div class="guide-card cam-choice" id="addCam3" onclick="setAddCamCount(3)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault(); setAddCamCount(3);}" role="button" tabindex="0" style="cursor:pointer; padding:12px 14px">
+        <h3 style="margin-bottom:4px"><span class="pill muted" id="addCamPill3" style="font-size:.68rem">Multiple videos</span></h3>
+        <p class="lead" style="margin:0; font-size:.8rem">Several separate takes at once, each its own recording.</p>
+      </div>
+    </div>
+
+    <form id="singleForm" method="post" action="/projects/{{ meta.id }}/recordings" enctype="multipart/form-data"
+          class="row" style="flex-direction:column; align-items:stretch; gap:12px">
+      <label class="dropzone" tabindex="0" role="button" for="fileInput">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4M12 4l-4 4M12 4l4 4"/><path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+        <div class="main">Click to choose a video file</div>
+        <div class="sub">any common video format (.mp4, .mov, .avi, .mkv, .webm, ...)</div>
+        <input type="file" id="fileInput" name="file" required style="display:none" onchange="showChosen(this, this.closest('form').querySelector('.chosen'))">
+      </label>
+      <div class="chosen" style="font-size:.82rem; color:var(--muted); text-align:center"></div>
+      <button class="btn" type="submit" style="width:max-content">Upload</button>
+    </form>
+
+    <form id="pairForm" method="post" action="/projects/{{ meta.id }}/recordings/pair" enctype="multipart/form-data"
+          class="row" style="flex-direction:column; align-items:stretch; gap:12px; display:none">
+      <label class="dropzone" tabindex="0" role="button" for="fileInputA">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4M12 4l-4 4M12 4l4 4"/><path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+        <div class="main">Camera A (main) — click to choose</div>
+        <div class="sub">any common video format (.mp4, .mov, .avi, .mkv, .webm, ...)</div>
+        <input type="file" id="fileInputA" name="file_a" required style="display:none" onchange="showChosen(this, document.getElementById('chosenA'))">
+      </label>
+      <div class="chosen" id="chosenA" style="font-size:.82rem; color:var(--muted); text-align:center"></div>
+      <label class="dropzone" tabindex="0" role="button" for="fileInputB">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4M12 4l-4 4M12 4l4 4"/><path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+        <div class="main">Camera B (side) — click to choose</div>
+        <div class="sub">any common video format (.mp4, .mov, .avi, .mkv, .webm, ...)</div>
+        <input type="file" id="fileInputB" name="file_b" required style="display:none" onchange="showChosen(this, document.getElementById('chosenB'))">
+      </label>
+      <div class="chosen" id="chosenB" style="font-size:.82rem; color:var(--muted); text-align:center"></div>
+      <button class="btn" type="submit" style="width:max-content">Upload both</button>
+    </form>
+
+    <form id="batchForm" method="post" action="/projects/{{ meta.id }}/recordings/batch" enctype="multipart/form-data"
+          class="row" style="flex-direction:column; align-items:stretch; gap:12px; display:none">
+      <label class="dropzone" tabindex="0" role="button" for="fileInputMulti">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4M12 4l-4 4M12 4l4 4"/><path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+        <div class="main">Click to choose video files</div>
+        <div class="sub">any common video format (.mp4, .mov, .avi, .mkv, .webm, ...) — select several at once</div>
+        <input type="file" id="fileInputMulti" name="files" multiple required style="display:none" onchange="onBatchFilesChange(this)">
+      </label>
+      <div class="chosen" id="chosenMulti" style="font-size:.82rem; color:var(--muted); text-align:center"></div>
+      <div id="batchLinks" style="display:none"></div>
+      <p class="lead" style="margin:0; font-size:.78rem">Each file is its own recording by default. If two of them are the same take filmed from two cameras, mark one as the side angle of the other above before uploading.</p>
+      <button class="btn" type="submit" style="width:max-content">Upload all</button>
+    </form>
+    <div id="upProgress" style="display:none; margin-top:14px">
+      <div class="row between" style="font-size:.82rem; margin-bottom:6px"><span id="upText">Uploading…</span><span id="upPct"></span></div>
+      <div class="upbar"><div id="upFill"></div></div>
+      <div id="upError" style="display:none; margin-top:10px">
+        <span style="color:var(--bad); font-size:.84rem" id="upErrText"></span>
+        <button type="button" class="btn secondary" id="upRetry" style="margin-left:10px" onclick="retryUpload()">Retry</button>
+        <button type="button" class="btn secondary" id="upContinue" style="margin-left:10px; display:none" onclick="location.reload()">OK</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<details class="card" id="filmTips">
+  <summary style="cursor:pointer; font-weight:700">Filming checklist <span style="color:var(--muted); font-weight:500; font-size:.84rem">&mdash; what makes a recording track well</span></summary>
+  <ul class="lead" style="margin:12px 0 0; padding-left:20px; line-height:1.7; font-size:.86rem">
+    <li><b>Whole body in frame</b> the entire time, including hands and feet, with some margin.</li>
+    <li><b>Steady camera</b> on a tripod or a fixed surface; a moving camera makes the pose estimate drift.</li>
+    <li><b>Even light, plain background</b> that contrasts with clothing; avoid strong backlight.</li>
+    <li><b>1080p or higher, 30 fps or more</b> (60 fps for fast moves). The list below flags anything under that.</li>
+    <li><b>Two cameras?</b> Do a clear sync event (a clap, or raising both arms) at the start of both, then mark it in the trim editor to line the two angles up.</li>
+    <li>Leave a second of standing still before and after the dance so it can be trimmed cleanly.</li>
+  </ul>
+  <p class="lead" style="margin:10px 0 0; font-size:.8rem">Full filming guide on the <a href="/" style="color:var(--accent-2)">Film</a> page.</p>
+</details>
+<script>
+
+// ---- duplicate warning (same name + size as something already in this project) ----
+const KNOWN_FILES = {{ known_files_json|safe }};
+function dupWarning(f) {
+  const hit = KNOWN_FILES.find(k => k.name === f.name && k.size === f.size);
+  return hit ? `Same file as "${hit.label}" is already uploaded` : '';
+}
+function showChosen(input, el) {
+  const f = input.files[0];
+  el.innerHTML = '';
+  if (!f) return;
+  el.appendChild(document.createTextNode(f.name));
+  const w = dupWarning(f);
+  if (w) { const d = document.createElement('div'); d.className = 'dup-warn'; d.textContent = '\u26a0 ' + w; el.appendChild(d); }
+}
+// ---- upload with progress + retry (plain form posts give no feedback on multi-hundred-MB videos) ----
+let _lastUpload = null;
+function startUpload(form) {
+  _lastUpload = form;
+  const data = new FormData(form);
+  let total = 0, count = 0;
+  for (const [, v] of data.entries()) if (v instanceof File) { total += v.size; count++; }
+  const box = document.getElementById('upProgress');
+  const fill = document.getElementById('upFill'), pct = document.getElementById('upPct');
+  const err = document.getElementById('upError');
+  box.style.display = ''; err.style.display = 'none'; fill.style.width = '0'; fill.style.background = '';
+  document.getElementById('upText').textContent = `Uploading ${count} file(s), ${(total / 1048576).toFixed(0)} MB…`;
+  pct.textContent = '0%';
+  form.querySelectorAll('button[type=submit]').forEach(b => b.disabled = true);
+  const fail = (msg, canRetry = true) => {
+    form.querySelectorAll('button[type=submit]').forEach(b => b.disabled = false);
+    document.getElementById('upText').textContent = 'Upload failed';
+    fill.style.background = 'var(--bad)';
+    showUpError(msg, canRetry, false);
+  };
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', form.action);
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable) return;
+    const p = Math.round(100 * e.loaded / e.total);
+    fill.style.width = p + '%'; pct.textContent = p + '%';
+    if (p >= 100) document.getElementById('upText').textContent = 'Processing (thumbnails, checks)…';
+  };
+  xhr.onload = () => {
+    let data = {};
+    try { data = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status < 400) {
+      if (data.problems && data.problems.length) {
+        // Some files went in, some didn't: say which before reloading, don't hide it
+        document.getElementById('upText').textContent = `Added ${data.added} file(s).`;
+        showUpError(data.problems.join('. '), false, true);
+      } else location.reload();
+    } else if (xhr.status < 500) {
+      fail(data.error || `Upload rejected (${xhr.status})`, false); // the file itself is the problem: retrying won't help
+    } else fail(data.error || `Server error ${xhr.status}`, true);
+  };
+  xhr.onerror = () => fail('Connection lost', true);
+  xhr.send(data);
+}
+function showUpError(msg, canRetry, canContinue) {
+  document.getElementById('upErrText').textContent = msg;
+  document.getElementById('upRetry').style.display = canRetry ? '' : 'none';
+  document.getElementById('upContinue').style.display = canContinue ? '' : 'none';
+  document.getElementById('upError').style.display = '';
+}
+function retryUpload() { if (_lastUpload) startUpload(_lastUpload); }
+for (const id of ['singleForm', 'pairForm', 'batchForm']) {
+  document.getElementById(id).addEventListener('submit', (e) => { e.preventDefault(); startUpload(e.target); });
+}
+function setAddCamCount(n) {
+  document.getElementById('singleForm').style.display = n === 1 ? '' : 'none';
+  document.getElementById('pairForm').style.display = n === 2 ? '' : 'none';
+  document.getElementById('batchForm').style.display = n === 3 ? '' : 'none';
+  for (const i of [1, 2, 3]) {
+    document.getElementById('addCam' + i).classList.toggle('cam-active', n === i);
+    document.getElementById('addCamPill' + i).className = 'pill ' + (n === i ? 'ok' : 'muted');
+  }
+}
+// A plain <input type=file multiple> REPLACES its whole selection every time the native picker is
+// used again -- opening it a 2nd time to add more files silently drops whatever was already picked.
+// So we keep our own running list and rebuild input.files (via DataTransfer) from it on every change.
+let _batchFiles = [];
+const _batchSide = new Map(); // file -> the file it is a second camera for
+function onBatchFilesChange(input) {
+  for (const f of input.files) _batchFiles.push(f);
+  syncBatchFiles(input);
+}
+function removeBatchFile(input, idx) {
+  const gone = _batchFiles[idx];
+  _batchFiles.splice(idx, 1);
+  _batchSide.delete(gone);
+  for (const [k, v] of [..._batchSide]) if (v === gone) _batchSide.delete(k);
+  syncBatchFiles(input);
+}
+function clearBatchFiles(input) {
+  _batchFiles = [];
+  _batchSide.clear();
+  syncBatchFiles(input);
+}
+function setBatchSide(i, j) {
+  if (j === '') _batchSide.delete(_batchFiles[i]); else _batchSide.set(_batchFiles[i], _batchFiles[+j]);
+  syncBatchFiles(document.getElementById('fileInputMulti'));
+}
+function syncBatchFiles(input) {
+  const dt = new DataTransfer();
+  _batchFiles.forEach(f => dt.items.add(f));
+  input.files = dt.files;
+
+  document.getElementById('chosenMulti').textContent = _batchFiles.length ? _batchFiles.length + ' file(s) selected' : '';
+  const linksDiv = document.getElementById('batchLinks');
+  if (!_batchFiles.length) { linksDiv.style.display = 'none'; linksDiv.innerHTML = ''; return; }
+  linksDiv.style.display = '';
+  const multi = _batchFiles.length > 1;
+  const targeted = new Set(_batchSide.values());
+  const esc = (t) => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  linksDiv.innerHTML = (multi ? '<label style="font-size:.8rem; color:var(--muted); display:block; margin-bottom:6px">Is any of these a second camera for one of the others?</label>' : '')
+    + _batchFiles.map((f, i) => {
+      const cur = _batchSide.get(f);
+      // A file can be a side angle only of a main that has no other side yet, and only if it has no side of its own
+      const opts = _batchFiles.map((f2, j) => (i === j || _batchSide.has(f2) || (targeted.has(f2) && cur !== f2)) ? '' :
+        `<option value="${j}"${cur === f2 ? ' selected' : ''}>Side angle of "${esc(f2.name)}"</option>`).join('');
+      const locked = targeted.has(f);
+      return `
+      <div class="row" style="gap:8px; align-items:center; margin-bottom:6px; flex-wrap:nowrap">
+        <span style="font-size:.8rem; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap" title="${esc(f.name)}">${esc(f.name)}${dupWarning(f) ? ' <span class="dup-warn" title="' + esc(dupWarning(f)) + '">\u26a0 duplicate</span>' : ''}</span>
+        ${multi ? `<select name="side_of_idx" ${locked ? 'disabled title="Another file is already marked as its second camera"' : ''} onchange="setBatchSide(${i}, this.value)" style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:7px 9px; color:var(--fg); font:inherit; font-size:.78rem; flex:none; max-width:50%">
+          <option value="">${locked ? 'Main (has a second camera)' : 'Its own recording (main)'}</option>
+          ${opts}
+        </select>${locked ? '<input type="hidden" name="side_of_idx" value="">' : ''}` : '<input type="hidden" name="side_of_idx" value="">'}
+        <button type="button" class="icon-btn" title="Remove" onclick="removeBatchFile(document.getElementById('fileInputMulti'), ${i})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>`;
+    }).join('')
+    + '<button type="button" class="btn secondary" style="margin-top:2px" onclick="clearBatchFiles(document.getElementById(\'fileInputMulti\'))">Clear all</button>';
+}
+// ---- dropzones: keyboard (Enter/Space) and drag & drop. Without a drop handler the browser would
+// just navigate away to the dropped video, losing the page.
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+document.querySelectorAll('.dropzone').forEach(z => {
+  z.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); z.control.click(); } });
+  z.addEventListener('dragover', (e) => { e.preventDefault(); z.classList.add('drag-over'); });
+  z.addEventListener('dragleave', () => z.classList.remove('drag-over'));
+  z.addEventListener('drop', (e) => {
+    e.preventDefault(); z.classList.remove('drag-over');
+    const files = [...e.dataTransfer.files];
+    if (!files.length) return;
+    const input = z.control;
+    if (input.multiple) { files.forEach(f => _batchFiles.push(f)); syncBatchFiles(input); return; }
+    const dt = new DataTransfer(); dt.items.add(files[0]); input.files = dt.files;
+    input.dispatchEvent(new Event('change'));
+  });
+});
+</script>
+
+{% set recs = meta.recordings|rejectattr('status','equalto','merged')|list %}
+<div class="card">
+  <div class="row between">
+    <h3 class="title" style="font-size:1rem">This dance's recordings <span style="color:var(--muted); font-weight:500">({{ recs|length }})</span></h3>
+  </div>
+  {% macro recording_row(meta, r, indent=false) %}
+  <div class="take-row{% if indent %} take-row-nested{% endif %}" id="takeRow-{{ r.id }}" data-main-id="{{ r.side_of or '' }}" data-label="{{ r.label }}">
+    {% if indent %}<span class="nest-arrow">&#8627;</span>{% endif %}
+    {% if r.thumbnail %}
+    <span class="thumb-wrap"
+          onmouseenter="thumbHoverIn(this)" onmouseleave="thumbHoverOut(this)"
+          onclick="toggleTrim('{{ meta.id }}', '{{ r.id }}', {{ r.label|tojson|forceescape }})">
+      <img src="/projects/{{ meta.id }}/recordings/{{ r.id }}/thumb.jpg" alt="" style="position:absolute; inset:0; width:100%; height:100%; object-fit:contain">
+      {% if r.preview_clip %}
+      <video muted loop preload="none" playsinline src="/projects/{{ meta.id }}/recordings/{{ r.id }}/clip.mp4" style="position:absolute; inset:0; width:100%; height:100%; object-fit:contain; opacity:0; transition:opacity .15s"></video>
+      {% endif %}
+    </span>
+    {% else %}
+    <div class="ficon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 9.5l5-3v11l-5-3z"/></svg></div>
+    {% endif %}
+    <div class="meta">
+      <input class="inline-name-input" id="nameInput-{{ r.id }}" value="{{ r.label }}" spellcheck="false"
+             onkeydown="if(event.key==='Enter') this.blur(); else if(event.key==='Escape') { this.value = this.defaultValue; this.blur(); }"
+             onblur="saveLabelInline('{{ meta.id }}', '{{ r.id }}', this)">
+      {% if r.probe %}<div class="vchips">
+        <span class="vchip">{{ r.probe.width }}&times;{{ r.probe.height }} &middot; {{ '%g'|format(r.probe.fps) }} fps{% if r.duration %} &middot; {{ '%.1f'|format(r.duration) }} s{% endif %}</span>
+        {% for w in r.warnings_list %}<span class="vchip {{ w.level }}">{{ '⚠ ' if w.level == 'warn' else '' }}{{ w.text }}</span>{% endfor %}
+      </div>{% endif %}
+      <div class="m">{{ r.filename }}{% if not r.thumbnail %} <span style="color:var(--warn)">— preview couldn't be generated (unsupported codec?)</span>{% endif %}</div>
+    </div>
+    <span class="pill {{ 'info' if indent else 'ok' }}" style="font-size:.66rem">{{ 'side' if indent else 'main' }}</span>
+    <span class="row-actions">
+      {% set mains_for_row = [] %}
+      {% for m in meta.recordings if not m.side_of and m.id != r.id and m.status != 'merged' and (not (meta.recordings|selectattr('side_of','equalto',m.id)|reject('equalto',r)|list)) %}{% set _ = mains_for_row.append({'id': m.id, 'label': m.label}) %}{% endfor %}
+      {% set has_sides = (meta.recordings|selectattr('side_of','equalto',r.id)|list)|length > 0 %}
+      <button type="button" class="icon-btn" title="Rename" onclick="(function(el){el.focus(); el.select();})(document.getElementById('nameInput-{{ r.id }}'))"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4 12.5-12.5z"/></svg></button>
+      <button type="button" class="icon-btn" {% if has_sides %}disabled title="This recording has a side angle, so it can't be one itself"{% else %}title="Link as a side angle"{% endif %} onclick="linkRecording('{{ meta.id }}', '{{ r.id }}', {{ (r.side_of or '')|tojson|forceescape }}, {{ mains_for_row|tojson|forceescape }})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 15l6-6M10 7l1-1a3.5 3.5 0 015 5l-1 1M14 17l-1 1a3.5 3.5 0 01-5-5l1-1"/></svg></button>
+      {% if r.original_path %}<button type="button" class="icon-btn" title="Restore the original (undo overwrite trim)" onclick="restoreRecording('{{ meta.id }}', '{{ r.id }}', {{ r.label|tojson|forceescape }})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9V4M4 9h5M4 9a8 8 0 111.5 8"/></svg></button>{% endif %}
+      <button type="button" class="icon-btn" title="Delete" onclick="deleteRecording('{{ meta.id }}', '{{ r.id }}', {{ r.label|tojson|forceescape }})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+    </span>
+  </div>
+  {% endmacro %}
+  <div class="take-list">
+  <div class="take-scroll">
+    {% set mains = recs|selectattr('side_of','none')|list %}
+    {% if mains %}
+      {% for r in mains %}
+        {{ recording_row(meta, r) }}
+        {% for s in recs|selectattr('side_of','equalto', r.id)|list %}
+          {{ recording_row(meta, s, true) }}
+        {% endfor %}
+      {% endfor %}
+      {% set main_ids = mains|map(attribute='id')|list %}
+      {% for r in recs|selectattr('side_of')|rejectattr('side_of','in', main_ids)|list %}
+        {{ recording_row(meta, r) }}
+      {% endfor %}
+    {% else %}
+    <p class="empty">No recordings yet — upload one above.</p>
+    {% endif %}
+  </div>
+  </div>
+</div>
+
+<div class="card" id="trimPanelCard" style="display:none">
+  <div class="row between" style="align-items:center; margin-bottom:4px">
+    <h3 class="title" style="font-size:1rem; margin:0" id="trimPanelTitle"></h3>
+    <button type="button" class="icon-btn" title="Close" onclick="toggleTrim(null, null)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div id="trimPanel"></div>
+</div>
+{% endblock %}
+
+{% block footer_action %}
+<a class="btn {{ '' if meta.recordings else 'disabled' }}" href="/projects/{{ meta.id }}/preview" {{ 'aria-disabled=true' if not meta.recordings }}>Next: choose avatar &amp; robot &rarr;</a>
+{% endblock %}

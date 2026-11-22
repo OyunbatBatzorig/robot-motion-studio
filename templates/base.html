@@ -1,0 +1,834 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Robot Motion Studio{% endblock %}</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/static/style.css?v={{ asset_v('style.css') }}">
+</head>
+<body>
+<script>
+// A page with a live-poll loop (Train, Robustness, ...) can call location.reload() once its own
+// poll decides a job is done, which stops that loop for good. Leaving via a link and then using the
+// browser's Back button can restore that same stopped-mid-poll page straight from the back/forward
+// cache instead of asking the server again -- so it looks stuck showing "running" even though the
+// job finished. Force a real reload whenever a page is restored this way.
+window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+// Shared tiny line-chart renderer for the training-progress card (used on the Train page).
+// No charting library -- just a polyline scaled to fit an SVG viewBox. Defined up here, before
+// the page body, since a page may call drawCharts() from an inline script as it parses.
+function drawSpark(svgId, lblId, points, color, fmt) {
+  const svg = document.getElementById(svgId);
+  const lbl = document.getElementById(lblId);
+  if (!svg) return;
+  if (!points.length) { svg.innerHTML = ''; if (lbl) lbl.textContent = '—'; return; }
+  const w = 600, h = 90, pad = 8;
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  const minX = xs[0], maxX = xs[xs.length - 1] || 1, spanX = (maxX - minX) || 1;
+  const minY = Math.min(...ys), maxY = Math.max(...ys), spanY = (maxY - minY) || 1;
+  const pts = points.map(([x, y]) => {
+    const px = pad + (x - minX) / spanX * (w - 2 * pad);
+    const py = h - pad - (y - minY) / spanY * (h - 2 * pad);
+    return px.toFixed(1) + ',' + py.toFixed(1);
+  }).join(' ');
+  svg.innerHTML = '<polyline points="' + pts + '" fill="none" stroke="' + color + '" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>';
+  if (lbl) lbl.textContent = fmt(ys[ys.length - 1]);
+}
+// Hover a recording's thumbnail to play its few-second preview clip instead of a single still
+// frame -- much easier to tell takes apart at a glance than filenames alone.
+function thumbHoverIn(el) {
+  const v = el.querySelector('video');
+  if (!v) return;
+  v.style.opacity = 1;
+  v.play().catch(() => {});
+}
+function thumbHoverOut(el) {
+  const v = el.querySelector('video');
+  if (!v) return;
+  v.pause();
+  v.currentTime = 0;
+  v.style.opacity = 0;
+}
+// Click a recording's thumbnail to open a real-size preview player below the list -- the hover
+// clip is tiny and meant only for telling takes apart at a glance, not actually watching.
+function showBigPreview(label, clipUrl, posterUrl) {
+  const card = document.getElementById('bigPreviewCard');
+  if (!card) return;
+  card.style.display = '';
+  document.getElementById('bigPreviewLabel').textContent = label;
+  const v = document.getElementById('bigPreviewVideo');
+  v.src = clipUrl;
+  v.poster = posterUrl || '';
+  v.play().catch(() => {});
+  card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+// Styled stand-in for prompt()/confirm() -- matches the app's own dark theme instead of the
+// browser's native (and very out-of-place) dialog chrome. Resolves to the entered string (rename),
+// true (confirm), or null (cancelled/escaped/clicked outside).
+const escHtml = (t) => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function appModal({title, message, value, options, okLabel = 'OK', danger = false, info = false, extraLabel = '', cancelLabel = 'Cancel'}) {
+  return new Promise((resolve) => {
+    const overlay = document.getElementById('modalOverlay');
+    const titleEl = document.getElementById('modalTitle');
+    const msgEl = document.getElementById('modalMessage');
+    const inputEl = document.getElementById('modalInput');
+    const selectEl = document.getElementById('modalSelect');
+    const okBtn = document.getElementById('modalOk');
+    const cancelBtn = document.getElementById('modalCancel');
+    const isSelect = options !== undefined;
+    const isPrompt = !isSelect && value !== undefined;
+
+    titleEl.textContent = title;
+    msgEl.style.display = message ? '' : 'none';
+    msgEl.textContent = message || '';
+    inputEl.style.display = isPrompt ? '' : 'none';
+    inputEl.value = isPrompt ? value : '';
+    selectEl.style.display = isSelect ? '' : 'none';
+    if (isSelect) {
+      selectEl.innerHTML = options.map(o =>
+        `<option value="${escHtml(o.value)}"${o.value === value ? ' selected' : ''}>${escHtml(o.label)}</option>`
+      ).join('');
+    }
+    okBtn.textContent = okLabel;
+    cancelBtn.style.display = info ? 'none' : '';
+    cancelBtn.textContent = cancelLabel;
+    const extraBtn = document.getElementById('modalExtra');
+    extraBtn.style.display = extraLabel ? '' : 'none'; extraBtn.textContent = extraLabel;
+    okBtn.className = 'btn' + (danger ? ' danger' : '');
+
+    const cleanup = (result) => {
+      overlay.style.display = 'none';
+      okBtn.onclick = cancelBtn.onclick = extraBtn.onclick = overlay.onclick = null;
+      document.removeEventListener('keydown', onKey);
+      resolve(result);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') cleanup(null);
+      else if (e.key === 'Enter' && isPrompt) cleanup(inputEl.value);
+    };
+    okBtn.onclick = () => cleanup(isSelect ? selectEl.value : (isPrompt ? inputEl.value : true));
+    cancelBtn.onclick = () => cleanup(null);
+    extraBtn.onclick = () => cleanup('extra');
+    overlay.onclick = (e) => { if (e.target === overlay) cleanup(null); };
+    document.addEventListener('keydown', onKey);
+
+    overlay.style.display = 'flex';
+    if (isPrompt) { inputEl.focus(); inputEl.select(); }
+  });
+}
+// one look for every message and question: appAlert(text) to tell, appConfirm(text) to ask (resolves true / null)
+const appAlert = (message, title = 'Notice') => appModal({title, message, okLabel: 'OK', info: true});
+const appConfirm = (message, title = 'Please confirm', okLabel = 'OK', danger = false) => appModal({title, message, okLabel, danger});
+async function renameProject(pid, oldName) {
+  const name = await appModal({title: 'Rename this dance', value: oldName, okLabel: 'Rename'});
+  if (!name || name === oldName) return;
+  await fetch(`/projects/${pid}/rename`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name}),
+  });
+  location.reload();
+}
+async function deleteProject(pid, name) {
+  const ok = await appModal({
+    title: 'Delete this dance?', okLabel: 'Delete', danger: true,
+    message: `"${name}" and all its recordings will be permanently deleted. This can't be undone.`,
+  });
+  if (!ok) return;
+  await fetch(`/projects/${pid}/delete`, {method: 'POST'});
+  location.reload();
+}
+// The recording list edits a label in place (a plain <input>, saved on blur/Enter) rather than
+// through a rename icon + modal -- one less click, and the name is visible to edit right away.
+async function saveLabelInline(pid, rid, el) {
+  const label = el.value.trim();
+  if (!label || label === el.defaultValue) { el.value = el.defaultValue; return; }
+  const res = await fetch(`/projects/${pid}/recordings/${rid}/rename`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label}),
+  });
+  if (!res.ok) { el.value = el.defaultValue; appAlert('Rename failed.'); return; }
+  el.defaultValue = label;
+  _trimLabel[rid] = label; // keep an open trim panel's suggested name / title in step
+}
+async function deleteRecording(pid, rid, label) {
+  const ok = await appModal({
+    title: 'Delete this recording?', okLabel: 'Delete', danger: true,
+    message: `"${label}" will be permanently deleted. This can't be undone.`,
+  });
+  if (!ok) return;
+  await fetch(`/projects/${pid}/recordings/${rid}/delete`, {method: 'POST'});
+  location.reload();
+}
+// Mark two separately-uploaded recordings as the same take's two camera angles, after the fact --
+// the "2 cameras" add-recording option covers uploading both together; this covers the case where
+// one was uploaded first and the other (or the link itself) comes later.
+async function linkRecording(pid, rid, currentSideOf, mains) {
+  if (!mains.length && !currentSideOf) { await appModal({title: 'Nothing to link to', message: 'There is no other main recording without a side angle yet. Upload the second camera first.', okLabel: 'OK'}); return; }
+  const options = [{value: '', label: "Its own recording (main)"},
+    ...mains.map(m => ({value: m.id, label: `Side angle of "${m.label}"`}))];
+  const sideOf = await appModal({title: 'Link this recording', options, value: currentSideOf || '', okLabel: 'Save'});
+  if (sideOf === null) return;
+  const res = await fetch(`/projects/${pid}/recordings/${rid}/link`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({side_of: sideOf}),
+  });
+  if (!res.ok) {
+    let msg = 'Could not link these recordings.';
+    try { msg = (await res.json()).detail || msg; } catch (e) {}
+    await appModal({title: "Can't link", message: msg, okLabel: 'OK'});
+    return;
+  }
+  location.reload();
+}
+// Click a recording's thumbnail to open a trim tool directly under that row -- lets you cut the
+// dead/bad parts of the raw footage (e.g. the dancer walking up to the camera at the end) before it
+// ever reaches reference-building, instead of only being able to fix it after the fact.
+// The trim panel lives in ONE shared card below the (height-capped, scrollable) recordings list --
+// not inside that list -- so opening it never gets clipped to a few hundred px of a cramped
+// scrollbox; it gets the full page width like every other card.
+let _openTrimId = null;
+let _trimLinked = {};
+let _trimLabel = {};
+let _sMode = {};
+let _syncOff = {};   // rid -> (linked time - this time) for the same real moment; missing = never synced
+let _syncMarks = {}; // rid -> {main, linked} times marked with "Mark sync" (not yet a full pair)
+let _both = {};      // rid -> true while "play both" is running (so the linked video follows the main one)
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function restoreRecording(pid, rid, label) {
+  const ok = await appModal({
+    title: 'Restore the original?', okLabel: 'Restore',
+    message: `"${label}" will go back to the footage from before it was overwritten with a trimmed version.`,
+  });
+  if (!ok) return;
+  const res = await fetch(`/projects/${pid}/recordings/${rid}/restore`, {method: 'POST'});
+  if (!res.ok) { appAlert('Restore failed.'); return; }
+  location.reload();
+}
+// ---- undo / redo of the cut and alignment (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y) ----
+let _undo = {}, _redo = {}, _undoT = {};
+function _snap(rid) {
+  const l = $('trimLinkedStart-' + rid);
+  return {s: $('trimStart-' + rid)?.value, e: $('trimEnd-' + rid)?.value, ls: l ? l.value : null, off: _syncOff[rid]};
+}
+// Call BEFORE a change. coalesce>0: rapid repeats (typing in a number box) count as one step.
+function pushUndo(rid, coalesce = 0) {
+  const now = Date.now(), recent = now - (_undoT[rid] || 0) < coalesce;
+  _undoT[rid] = now;
+  if (recent) return;
+  const st = _undo[rid] || (_undo[rid] = []), sn = _snap(rid), last = st[st.length - 1];
+  if (last && JSON.stringify(last) === JSON.stringify(sn)) return;
+  st.push(sn); if (st.length > 100) st.shift();
+  _redo[rid] = [];
+}
+function undoEdit(rid, redo = false) {
+  const from = (redo ? _redo : _undo)[rid] || [];
+  if (!from.length) return;
+  const to = (redo ? _undo : _redo)[rid] || ((redo ? _undo : _redo)[rid] = []);
+  to.push(_snap(rid));
+  const sn = from.pop();
+  if (sn.s != null) $('trimStart-' + rid).value = sn.s;
+  if (sn.e != null) $('trimEnd-' + rid).value = sn.e;
+  const li = $('trimLinkedStart-' + rid);
+  if (li && sn.ls != null) li.value = sn.ls;
+  if (sn.off === undefined) delete _syncOff[rid]; else _syncOff[rid] = sn.off;
+  renderSyncInfo(rid); renderTimeline(rid);
+  if (li) persistSync(rid);
+}
+let _lastVid = {};   // rid -> 'main' | 'linked': the video Space toggles (the one you touched last)
+function toggleTrim(pid, rid, label) {
+  // A pair is edited in ONE editor, always opened on its main recording (main left, side right),
+  // whichever of the two rows was clicked.
+  const clicked = rid && $('takeRow-' + rid);
+  const mainId = clicked && clicked.dataset.mainId;
+  const mainRow = mainId && $('takeRow-' + mainId);
+  if (mainRow) { rid = mainId; label = mainRow.dataset.label || label; }
+  const card = $('trimPanelCard');
+  const panel = $('trimPanel');
+  if (_openTrimId) {
+    const prevRow = $('takeRow-' + _openTrimId);
+    if (prevRow) prevRow.classList.remove('take-row-active');
+  }
+  if (!rid || _openTrimId === rid) {
+    card.style.display = 'none'; panel.innerHTML = ''; _openTrimId = null;
+    return;
+  }
+  const row = $('takeRow-' + rid);
+  if (row) row.classList.add('take-row-active');
+  $('trimPanelTitle').textContent = 'Edit "' + label + '"';
+  _trimLabel[rid] = label;
+  _sMode[rid] = 'start'; // first S press sets Start, next toggles to End, and so on
+  delete _syncMarks[rid]; delete _both[rid]; _lastVid[rid] = 'main'; _undo[rid] = []; _redo[rid] = [];
+  card.style.display = '';
+  card.scrollIntoView({behavior: 'smooth', block: 'start'});
+  _openTrimId = rid;
+  // The video renders immediately (it fetches its own metadata); Start/End fill in from loadedmetadata.
+  // Only the linked-recording column needs the /info round-trip, and it patches in without blocking.
+  panel.innerHTML = `
+    <div id="trimLinkedNote-${rid}"></div>
+    <div class="row" style="gap:16px; align-items:flex-start; justify-content:center; flex-wrap:wrap">
+      <div id="trimMainCol-${rid}" style="flex:1 1 340px; min-width:0; max-width:900px">
+        <div id="trimMainHead-${rid}"></div>
+        <video id="trimVideo-${rid}" controls preload="metadata" playsinline
+               src="/projects/${pid}/recordings/${rid}/raw?v=${Date.now()}"
+               onloadedmetadata="onTrimVideoReady('${rid}')" onplay="_lastVid['${rid}']='main'" onpointerdown="_lastVid['${rid}']='main'"
+               ontimeupdate="updateTrimCurTime('${rid}')"
+               onpause="if(_both['${rid}']) { _both['${rid}'] = false; const l = $('trimLinkedVideo-${rid}'); if (l) l.pause(); }"
+               style="height:min(60vh, 420px); width:100%; object-fit:contain; border-radius:10px; display:block; margin:0 auto 4px; background:#000"></video>
+        <div class="tl" id="tl-${rid}" style="background-image:url('/projects/${pid}/recordings/${rid}/strip.jpg?v=${Date.now()}')" title="Click to jump; drag the green handles to set start / end">
+          <div class="tl-dim" id="tlDimL-${rid}" style="left:0; width:0"></div>
+          <div class="tl-dim" id="tlDimR-${rid}" style="left:100%; width:0"></div>
+          <div class="tl-range" id="tlRange-${rid}"></div>
+          <div class="tl-handle" id="tlHS-${rid}"></div>
+          <div class="tl-handle" id="tlHE-${rid}"></div>
+          <div class="tl-ph" id="tlPH-${rid}"></div>
+        </div>
+        <div style="text-align:center; margin-bottom:6px">
+          <span style="font-family:ui-monospace,Menlo,monospace; font-size:.85rem; color:var(--accent)" id="trimCurTime-${rid}">0.000s</span>
+        </div>
+        <div id="trimMainSyncBtn-${rid}" style="text-align:center"></div>
+      </div>
+      <div id="trimLinkedCol-${rid}" style="flex:1 1 340px; min-width:0; max-width:900px; display:none"></div>
+    </div>
+    <div class="trim-card">
+      <div class="trim-card-title">Cut (main video)</div>
+      <div class="trim-tools">
+        <label class="trim-field">Start (s)
+          <input type="number" id="trimStart-${rid}" value="0" min="0" step="0.1" oninput="pushUndo('${rid}',1000); onTrimInput('${rid}')">
+        </label>
+        <label class="trim-field">End (s)
+          <input type="number" id="trimEnd-${rid}" value="0" min="0" step="0.1" oninput="pushUndo('${rid}',1000); onTrimInput('${rid}')">
+        </label>
+        <span class="trim-sum" id="trimDurLabel-${rid}">loading duration…</span>
+      </div>
+      <div class="trim-tools" style="margin-top:10px">
+        <button type="button" class="btn secondary" onclick="setTrimMark('${rid}','start')">Set start here</button>
+        <button type="button" class="btn secondary" onclick="setTrimMark('${rid}','end')">Set end here</button>
+        <button type="button" class="btn secondary" onclick="previewTrim('${rid}')">&#9654; Preview cut</button>
+        <button type="button" class="btn secondary" onclick="undoEdit('${rid}')" title="Undo the last cut / alignment change (Ctrl+Z)">&#8630; Undo</button>
+        <button type="button" class="btn secondary" id="trimThumbBtn-${rid}" onclick="setThumbFromFrame('${pid}','${rid}')">Use frame as thumbnail</button>
+        <button type="button" class="btn secondary" id="kbdBtn-${rid}" onclick="toggleKbd('${rid}')" aria-expanded="false">&#9000; Shortcuts</button>
+      </div>
+      <div class="kbd-grid" id="kbdBox-${rid}" style="display:none">
+        <div><span class="keys"><kbd class="key">Space</kbd></span> play / pause (the video you used last)</div>
+        <div><span class="keys"><kbd class="key">A</kbd><kbd class="key">D</kbd></span> back / forward 1 frame (<kbd class="key">Shift</kbd> = 10)</div>
+        <div><span class="keys"><kbd class="key">I</kbd></span> set start at the playhead</div>
+        <div><span class="keys"><kbd class="key">O</kbd></span> set end at the playhead</div>
+        <div><span class="keys"><kbd class="key">S</kbd></span> set start, then end (toggles)</div>
+        <div><span class="keys"><kbd class="key">J</kbd></span> move the nearest mark here</div>
+        <div><span class="keys"><kbd class="key">Ctrl</kbd><kbd class="key">Z</kbd></span> undo</div>
+        <div><span class="keys"><kbd class="key">Ctrl</kbd><kbd class="key">Shift</kbd><kbd class="key">Z</kbd></span> redo</div>
+        <div class="kbd-linked" id="trimLinkedKeys-${rid}" style="display:none">
+          <div><span class="keys"><kbd class="key">B</kbd></span> play both videos together</div>
+          <div><span class="keys"><kbd class="key">,</kbd><kbd class="key">.</kbd></span> step the side video 1 frame</div>
+        </div>
+      </div>
+    </div>
+    <div class="row between" style="margin-top:14px; gap:10px 16px; align-items:center; flex-wrap:wrap">
+      <span class="sync-note" style="margin:0; flex:1 1 260px">Cuts are re-encoded, so they land on the exact frame you choose, not the nearest keyframe.</span>
+      <span class="row" style="gap:8px; flex-wrap:wrap">
+        <button type="button" class="btn secondary" onclick="saveTrim('${pid}','${rid}','new')">Save as new recording</button>
+        <button type="button" class="btn" onclick="saveTrim('${pid}','${rid}','overwrite')">Overwrite this recording</button>
+      </span>
+    </div>
+  `;
+  initMainTimeline(rid);
+  fetch(`/projects/${pid}/recordings/${rid}/info`).then(r => r.json()).then(info => {
+    if (_openTrimId !== rid) return; // panel moved on to a different recording while this was in flight
+    _trimLinked[rid] = info.linked_label || null;
+    const v = $('trimVideo-' + rid);
+    if (v && info.fps) v.dataset.fps = info.fps;
+    if (info.linked_label && info.linked_id) buildLinkedUI(pid, rid, info);
+  }).catch(() => {});
+}
+// Two cameras almost never start at the same instant. The linked recording therefore gets its OWN
+// start point: either drag the blue window along its filmstrip, or mark the same real moment (a clap)
+// in both videos and let the offset be computed. Only the cut's LENGTH carries over, via linked_start.
+function buildLinkedUI(pid, rid, info) {
+  const lbl = esc(info.linked_label);
+  if (info.sync_offset != null) _syncOff[rid] = info.sync_offset; else delete _syncOff[rid];
+  $('trimLinkedNote-' + rid).innerHTML = `<div class="banner" style="margin-bottom:12px; flex-direction:column; align-items:stretch; gap:8px">
+    <div class="row" style="gap:10px; align-items:flex-start; flex-wrap:nowrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="width:18px; height:18px; flex:none; color:var(--accent-2); margin-top:1px"><path d="M9 15l6-6M10 7l1-1a3.5 3.5 0 015 5l-1 1M14 17l-1 1a3.5 3.5 0 01-5-5l1-1"/></svg>
+      <span><b>One editor for the pair.</b> <b style="color:var(--accent)">1.</b> Cut the main video (green, left). <b style="color:var(--accent-2)">2.</b> In the side video (blue, right) find the same pose as the main's first frame and press <b>Start here</b>. The side gets the same length, starting from that point.</span>
+    </div>
+    <label style="font-size:.8rem; color:var(--muted); display:flex; align-items:center; gap:7px">
+      <input type="checkbox" id="trimSyncLinked-${rid}" checked onchange="$('trimLinkedCol-${rid}').style.display = this.checked ? '' : 'none'" style="width:auto; margin:0">
+      Also cut the side video "${lbl}" (same length)
+    </label>
+  </div>`;
+  const col = $('trimLinkedCol-' + rid);
+  col.style.display = '';
+  col.innerHTML = `
+    <div style="margin-bottom:6px"><span class="pill info">SIDE</span> <b>${lbl}</b></div>
+    <video id="trimLinkedVideo-${rid}" controls preload="metadata" playsinline
+           src="/projects/${pid}/recordings/${info.linked_id}/raw?v=${Date.now()}"
+           onloadedmetadata="onLinkedReady('${rid}')" ontimeupdate="renderLinkedTimeline('${rid}')" onplay="_lastVid['${rid}']='linked'" onpointerdown="_lastVid['${rid}']='linked'"
+           style="height:min(60vh, 420px); width:100%; object-fit:contain; border-radius:10px; display:block; margin:0 auto 4px; background:#000"></video>
+    <div class="tl" id="tlL-${rid}" style="background-image:url('/projects/${pid}/recordings/${info.linked_id}/strip.jpg?v=${Date.now()}')" title="Drag the blue window to choose where the cut starts in this video">
+      <div class="tl-win" id="tlWin-${rid}"></div>
+      <div class="tl-ph" id="tlLPH-${rid}"></div>
+    </div>
+    <div style="text-align:center; margin-bottom:6px">
+      <span style="font-family:ui-monospace,Menlo,monospace; font-size:.85rem; color:var(--accent-2)" id="trimLinkedCur-${rid}">0.000s</span>
+    </div>
+    <div class="row" style="justify-content:center; gap:10px; align-items:center; flex-wrap:wrap">
+      <label style="font-size:.8rem; color:var(--muted)">Start in "${lbl}" (s)
+        <input type="number" id="trimLinkedStart-${rid}" value="0" step="0.01" style="width:84px; margin-left:6px" oninput="pushUndo('${rid}',1000); onLinkedStartInput('${rid}')" onchange="persistSync('${rid}')">
+      </label>
+      <button type="button" class="btn" style="background:var(--accent-2)" onclick="startHere('${rid}')" title="The side's cut starts at the frame you see now">Start here</button>
+    </div>
+    <div id="trimLinkedWarn-${rid}" class="dup-warn" style="text-align:center; margin-top:6px"></div>`;
+  $('trimMainHead-' + rid).innerHTML = `<div style="margin-bottom:6px"><span class="pill ok">MAIN</span> <b>${esc(_trimLabel[rid] || '')}</b></div>`;
+  // Sync controls shared by both videos, placed under the two columns
+  const ctl = document.createElement('div');
+  ctl.className = 'row';
+  ctl.className = 'trim-card trim-tools'; ctl.style.cssText = 'margin-top:12px';
+  ctl.innerHTML = `
+    <span class="trim-card-title" style="margin:0">Alignment</span>
+    <button type="button" class="btn secondary" onclick="playBoth('${rid}')">&#9654; Play both together</button>
+    <button type="button" class="btn secondary" onclick="clearSync('${rid}')" title="Forget the saved alignment between the two videos">Reset alignment</button>
+    <span class="sync-note" id="trimSyncInfo-${rid}"></span>`;
+  $('trimLinkedCol-' + rid).parentElement.after(ctl);
+  $('trimLinkedKeys-' + rid).style.display = '';
+  initLinkedTimeline(rid);
+  renderSyncInfo(rid);
+  renderLinkedTimeline(rid);
+  const lv = $('trimLinkedVideo-' + rid);
+  if (lv && info.linked_fps) lv.dataset.fps = info.linked_fps;
+}
+function onLinkedReady(rid) {
+  const l = $('trimLinkedVideo-' + rid);
+  const inp = $('trimLinkedStart-' + rid);
+  if (inp && l) inp.max = l.duration.toFixed(2);
+  applyLinkedFromSync(rid);
+}
+function mainRange(rid) {
+  const s = parseFloat($('trimStart-' + rid)?.value), e = parseFloat($('trimEnd-' + rid)?.value);
+  return {s: isNaN(s) ? 0 : s, e: isNaN(e) ? 0 : e};
+}
+function linkedStartVal(rid) {
+  const v = parseFloat($('trimLinkedStart-' + rid)?.value);
+  return isNaN(v) ? 0 : v;
+}
+function onTrimVideoReady(rid) {
+  const v = $('trimVideo-' + rid);
+  const endEl = $('trimEnd-' + rid);
+  const startEl = $('trimStart-' + rid);
+  if (!v) return;
+  const dur = v.duration || 0;
+  if (startEl) startEl.max = dur.toFixed(2);
+  if (endEl) { endEl.value = dur.toFixed(2); endEl.max = dur.toFixed(2); }
+  updateTrimCurTime(rid);
+  renderTimeline(rid);
+}
+// Filmstrip timeline for the edited recording: shaded outside the kept range, green drag handles for
+// Start/End, white playhead; clicking/dragging anywhere else scrubs the video.
+function renderTimeline(rid) {
+  const v = $('trimVideo-' + rid);
+  if (!v || !v.duration) return;
+  const dur = v.duration, {s, e} = mainRange(rid);
+  const pct = (t) => Math.max(0, Math.min(100, t / dur * 100));
+  $('tlHS-' + rid).style.left = pct(s) + '%';
+  $('tlHE-' + rid).style.left = pct(e) + '%';
+  $('tlRange-' + rid).style.cssText = `left:${pct(s)}%; width:${Math.max(0, pct(e) - pct(s))}%`;
+  $('tlDimL-' + rid).style.cssText = `left:0; width:${pct(s)}%`;
+  $('tlDimR-' + rid).style.cssText = `left:${pct(e)}%; width:${100 - pct(e)}%`;
+  $('tlPH-' + rid).style.left = pct(v.currentTime) + '%';
+  const cut = Math.max(0, e - s), fps = parseFloat(v.dataset.fps) || 30;
+  $('trimDurLabel-' + rid).textContent = `Cut: ${cut.toFixed(2)} s (${Math.round(cut * fps)} frames) of ${dur.toFixed(1)} s`;
+  renderLinkedTimeline(rid);
+}
+function renderLinkedTimeline(rid) {
+  const l = $('trimLinkedVideo-' + rid);
+  if (!l || !l.duration) return;
+  const ld = l.duration, {s, e} = mainRange(rid), cut = Math.max(0, e - s), ls = linkedStartVal(rid);
+  const left = Math.max(0, Math.min(100, ls / ld * 100));
+  const width = Math.max(0.5, Math.min(100 - left, cut / ld * 100));
+  const win = $('tlWin-' + rid);
+  if (win) { win.style.left = left + '%'; win.style.width = width + '%'; }
+  const ph = $('tlLPH-' + rid);
+  if (ph) ph.style.left = Math.max(0, Math.min(100, l.currentTime / ld * 100)) + '%';
+  const cur = $('trimLinkedCur-' + rid);
+  if (cur) cur.textContent = l.currentTime.toFixed(3) + 's';
+  const warn = $('trimLinkedWarn-' + rid);
+  if (warn) warn.textContent = ls < 0 ? `This cut would start ${(-ls).toFixed(2)} s before the linked video begins.`
+    : (ls + cut > ld + 0.05 ? `Linked video ends ${(ls + cut - ld).toFixed(2)} s before this cut ends (it is ${ld.toFixed(1)} s long).` : '');
+}
+function tlTime(ev, el, dur) {
+  const r = el.getBoundingClientRect();
+  return Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * dur;
+}
+function initMainTimeline(rid) {
+  const tl = $('tl-' + rid);
+  let mode = null;
+  const move = (ev) => {
+    const v = $('trimVideo-' + rid);
+    if (!v || !v.duration) return;
+    let t = tlTime(ev, tl, v.duration);
+    const sEl = $('trimStart-' + rid), eEl = $('trimEnd-' + rid);
+    if (mode === 'start') { t = Math.min(t, parseFloat(eEl.value) - 0.04); sEl.value = t.toFixed(2); onStartMoved(rid); }
+    else if (mode === 'end') { t = Math.max(t, parseFloat(sEl.value) + 0.04); eEl.value = t.toFixed(2); }
+    v.currentTime = t;
+    updateTrimCurTime(rid);
+    renderTimeline(rid);
+  };
+  tl.addEventListener('pointerdown', (ev) => {
+    _lastVid[rid] = 'main';
+    mode = ev.target.id === 'tlHS-' + rid ? 'start' : ev.target.id === 'tlHE-' + rid ? 'end' : 'seek';
+    if (mode !== 'seek') pushUndo(rid);
+    tl.setPointerCapture(ev.pointerId);
+    move(ev);
+  });
+  tl.addEventListener('pointermove', (ev) => { if (mode) move(ev); });
+  tl.addEventListener('pointerup', () => { mode = null; });
+}
+function initLinkedTimeline(rid) {
+  const tl = $('tlL-' + rid);
+  let mode = null, grab = 0, downX = 0;
+  // A click inside the blue window scrubs the video (so you can park the playhead anywhere);
+  // only an actual drag moves the window.
+  const move = (ev) => {
+    const l = $('trimLinkedVideo-' + rid);
+    if (!l || !l.duration) return;
+    if (mode === 'pending') { if (Math.abs(ev.clientX - downX) < 4) return; mode = 'win'; pushUndo(rid); }
+    const t = tlTime(ev, tl, l.duration);
+    if (mode === 'win') {
+      const {s, e} = mainRange(rid);
+      const ns = Math.max(0, Math.min(Math.max(0, l.duration - (e - s)), t - grab));
+      $('trimLinkedStart-' + rid).value = ns.toFixed(2);
+      onLinkedStartInput(rid);
+      l.currentTime = ns;
+    } else {
+      l.currentTime = t;
+    }
+    renderLinkedTimeline(rid);
+  };
+  tl.addEventListener('pointerdown', (ev) => {
+    const l = $('trimLinkedVideo-' + rid);
+    if (!l || !l.duration) return;
+    _lastVid[rid] = 'linked';
+    downX = ev.clientX;
+    if (ev.target.id === 'tlWin-' + rid) { mode = 'pending'; grab = tlTime(ev, tl, l.duration) - linkedStartVal(rid); }
+    else mode = 'seek';
+    tl.setPointerCapture(ev.pointerId);
+    move(ev);
+  });
+  tl.addEventListener('pointermove', (ev) => { if (mode) move(ev); });
+  tl.addEventListener('pointerup', (ev) => {
+    if (mode === 'win') persistSync(rid);
+    else if (mode === 'pending') { const l = $('trimLinkedVideo-' + rid); if (l && l.duration) { l.currentTime = tlTime(ev, tl, l.duration); renderLinkedTimeline(rid); } }
+    mode = null;
+  });
+}
+// ---- sync between the two cameras ----
+function renderSyncInfo(rid) {
+  const el = $('trimSyncInfo-' + rid);
+  if (!el) return;
+  const lbl = esc(_trimLinked[rid] || 'linked');
+  const m = _syncMarks[rid] || {};
+  if (_syncOff[rid] !== undefined) {
+    const o = _syncOff[rid];
+    el.innerHTML = `<b>Aligned:</b> the side video runs ${o >= 0 ? '+' : '&minus;'}${Math.abs(o).toFixed(2)} s from the main (saved)`;
+  } else if (m.main != null || m.linked != null) {
+    el.textContent = m.main != null ? `Marked this video at ${m.main.toFixed(2)} s; now mark the same moment in the linked video.`
+                                     : `Marked the linked video at ${m.linked.toFixed(2)} s; now mark the same moment in this one.`;
+  } else {
+    el.textContent = 'Not aligned yet: scrub the side video to the same pose as the main\'s first frame, then press Start here.';
+  }
+}
+function applyLinkedFromSync(rid) {
+  const inp = $('trimLinkedStart-' + rid);
+  if (!inp) return;
+  const {s} = mainRange(rid);
+  inp.value = (s + (_syncOff[rid] ?? 0)).toFixed(2);
+  const l = $('trimLinkedVideo-' + rid);
+  if (l && l.paused && l.readyState > 0) l.currentTime = Math.max(0, linkedStartVal(rid));
+  renderLinkedTimeline(rid);
+}
+// Moving Start keeps the linked cut aligned (same offset) instead of leaving it behind.
+function onStartMoved(rid) { if ($('trimLinkedStart-' + rid)) applyLinkedFromSync(rid); }
+function onTrimInput(rid) { onStartMoved(rid); renderTimeline(rid); }
+function onLinkedStartInput(rid) {
+  _syncOff[rid] = linkedStartVal(rid) - mainRange(rid).s;
+  renderSyncInfo(rid);
+  renderLinkedTimeline(rid);
+}
+function markSync(rid, which) {
+  const v = $(which === 'main' ? 'trimVideo-' + rid : 'trimLinkedVideo-' + rid);
+  if (!v) return;
+  const m = _syncMarks[rid] || (_syncMarks[rid] = {});
+  m[which] = v.currentTime;
+  if (m.main != null && m.linked != null) {
+    _syncOff[rid] = m.linked - m.main;
+    _syncMarks[rid] = {};
+    applyLinkedFromSync(rid);
+    persistSync(rid);
+  }
+  renderSyncInfo(rid);
+}
+function toggleKbd(rid) {
+  const box = $('kbdBox-' + rid), btn = $('kbdBtn-' + rid);
+  const open = box.style.display === 'none';
+  box.style.display = open ? '' : 'none';
+  btn.setAttribute('aria-expanded', open); btn.classList.toggle('active', open);
+}
+function startHere(rid) {
+  const l = $('trimLinkedVideo-' + rid);
+  if (!l) return;
+  pushUndo(rid);
+  $('trimLinkedStart-' + rid).value = l.currentTime.toFixed(2);
+  onLinkedStartInput(rid);
+  persistSync(rid);
+}
+function clearSync(rid) {
+  pushUndo(rid);
+  delete _syncOff[rid]; _syncMarks[rid] = {};
+  applyLinkedFromSync(rid);
+  persistSync(rid);
+  renderSyncInfo(rid);
+}
+function persistSync(rid) {
+  fetch(`/projects/${_pidOfTrim()}/recordings/${rid}/sync`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({offset: _syncOff[rid] === undefined ? null : _syncOff[rid]}),
+  }).catch(() => {});
+}
+function _pidOfTrim() { return location.pathname.split('/')[2]; }
+function playBoth(rid) {
+  const m = $('trimVideo-' + rid), l = $('trimLinkedVideo-' + rid);
+  if (!m) return;
+  if (!l) { m.paused ? m.play() : m.pause(); return; }
+  if (!m.paused || !l.paused) { m.pause(); l.pause(); _both[rid] = false; return; }
+  l.currentTime = Math.max(0, m.currentTime + (_syncOff[rid] ?? 0));
+  _both[rid] = true;
+  m.play(); l.play();
+}
+// ---- thumbnail ----
+async function setThumbFromFrame(pid, rid) {
+  const v = $('trimVideo-' + rid), btn = $('trimThumbBtn-' + rid);
+  if (!v) return;
+  const res = await fetch(`/projects/${pid}/recordings/${rid}/thumbnail`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({at: v.currentTime}),
+  });
+  if (!res.ok) { btn.textContent = 'Thumbnail failed'; return; }
+  const row = $('takeRow-' + rid), bust = Date.now();
+  const img = row && row.querySelector('img');
+  if (img) img.src = `/projects/${pid}/recordings/${rid}/thumb.jpg?t=${bust}`;
+  const clip = row && row.querySelector('.thumb-wrap video');
+  if (clip) { clip.src = `/projects/${pid}/recordings/${rid}/clip.mp4?t=${bust}`; clip.load(); }
+  btn.textContent = 'Thumbnail updated ✓';
+  setTimeout(() => { btn.textContent = 'Use this frame as thumbnail'; }, 2000);
+}
+// A frame-accurate step needs the source fps, not a fixed fraction of a second -- 1/30s on a 24fps
+// clip either repeats or skips a frame. fps comes from the <video>'s data-fps (set once /info resolves).
+function stepVideo(v, frames) {
+  const fps = parseFloat(v.dataset.fps) || 30;
+  v.pause();
+  v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + frames / fps));
+}
+function onTrimVideoKey(e, rid) {
+  const key = e.key.toLowerCase();
+  if (!['a', 's', 'd', 'j', 'i', 'o', 'b', ',', '.', '<', '>'].includes(key)) return;
+  const v = $('trimVideo-' + rid);
+  if (!v) return;
+  e.preventDefault();
+  if (key === 's') { setTrimMark(rid, _sMode[rid] || 'start'); return; }
+  if (key === 'i') { setTrimMark(rid, 'start'); return; }
+  if (key === 'o') { setTrimMark(rid, 'end'); return; }
+  if (key === 'j') { jumpNearestMark(rid); return; }
+  if (key === 'b') { playBoth(rid); return; }
+  const n = e.shiftKey ? 10 : 1;
+  if (key === ',' || key === '<' || key === '.' || key === '>') {
+    const l = $('trimLinkedVideo-' + rid);
+    if (l) { stepVideo(l, (key === '.' || key === '>') ? n : -n); renderLinkedTimeline(rid); }
+    return;
+  }
+  stepVideo(v, key === 'd' ? n : -n);
+  updateTrimCurTime(rid); // currentTime set via JS doesn't fire timeupdate right away -- show it now
+  renderTimeline(rid);
+}
+function updateTrimCurTime(rid) {
+  const v = $('trimVideo-' + rid);
+  const el = $('trimCurTime-' + rid);
+  if (v && el) el.textContent = v.currentTime.toFixed(3) + 's';
+  // While "play both" runs, nudge the linked video back if the two drift apart
+  if (v && _both[rid] && !v.paused) {
+    const l = $('trimLinkedVideo-' + rid), target = v.currentTime + (_syncOff[rid] ?? 0);
+    if (l && target >= 0 && target <= l.duration && Math.abs(l.currentTime - target) > 0.2) l.currentTime = target;
+  }
+  renderTimeline(rid);
+}
+// Moves whichever of Start/End is currently closer to the playhead to the playhead -- for nudging a
+// trim point that's roughly, but not exactly, where you want it, without retyping the other one.
+function jumpNearestMark(rid) {
+  const v = $('trimVideo-' + rid);
+  if (!v) return;
+  const {s, e} = mainRange(rid), t = v.currentTime;
+  setTrimMark(rid, Math.abs(t - s) <= Math.abs(t - e) ? 'start' : 'end', false);
+}
+// Global, not attached to the <video> itself -- a video element only gets these keydowns while it
+// has actual DOM focus (easy to lose just by clicking a button), so the shortcuts would silently
+// stop firing. This listens whenever the trim panel is open, skipping text inputs so typing a
+// recording's name or a Start/End value doesn't trigger a frame-step.
+document.addEventListener('keydown', (e) => {
+  if (!_openTrimId) return;
+  if (document.getElementById('modalOverlay').style.display !== 'none') return; // typing/confirming in a dialog
+  const tag = (e.target.tagName || '').toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && tag !== 'textarea' && !e.target.isContentEditable) {
+    const k = e.key.toLowerCase();
+    if (k === 'z' || k === 'y') {
+      // inside a number box Ctrl+Z is the box's own typing-undo only when it has focus; otherwise ours
+      if (tag === 'input' && e.target.type !== 'number') return;
+      e.preventDefault();
+      if (tag === 'input') e.target.blur();
+      undoEdit(_openTrimId, k === 'y' || e.shiftKey);
+      return;
+    }
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // leave browser shortcuts (Ctrl+S, Ctrl+D...) alone
+  if (tag === 'input' || tag === 'textarea' || e.target.isContentEditable) return;
+  // Space toggles play/pause without needing the <video> itself focused -- except on a focused
+  // button, where space is the native way to activate it (e.g. just clicked Save, hit space again).
+  if (e.key === ' ' && tag !== 'button') {
+    e.preventDefault();
+    // A focused <video> also toggles itself natively on space (that was the double toggle), so drop focus.
+    if (tag === 'video') e.target.blur();
+    const rid = _openTrimId, m = $('trimVideo-' + rid), l = $('trimLinkedVideo-' + rid);
+    if (l && _both[rid]) { playBoth(rid); return; }
+    const v = (l && _lastVid[rid] === 'linked') ? l : m;   // the video you touched last
+    if (v) v.paused ? v.play() : v.pause();
+    return;
+  }
+  onTrimVideoKey(e, _openTrimId);
+});
+// The native toggle fires on keyup in some browsers; swallow it so only our handler acts.
+document.addEventListener('keyup', (e) => {
+  if (!_openTrimId || e.key !== ' ' || document.getElementById('modalOverlay').style.display !== 'none') return;
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'button' || e.target.isContentEditable) return;
+  e.preventDefault();
+});
+function setTrimMark(rid, which, flipS = true) {
+  pushUndo(rid);
+  const v = $('trimVideo-' + rid);
+  const input = $((which === 'start' ? 'trimStart-' : 'trimEnd-') + rid);
+  if (v && input) input.value = v.currentTime.toFixed(2);
+  // Next S press (keyboard shortcut) targets the other mark -- whichever one this call (button or
+  // shortcut) just set is probably not the one you want to touch next.
+  if (flipS) _sMode[rid] = which === 'start' ? 'end' : 'start';
+  if (which === 'start') onStartMoved(rid);
+  renderTimeline(rid);
+}
+function previewTrim(rid) {
+  const v = $('trimVideo-' + rid);
+  const {s: start, e: end} = mainRange(rid);
+  if (!v || !(end > start)) return;
+  const l = $('trimLinkedVideo-' + rid), syncEl = $('trimSyncLinked-' + rid);
+  const withLinked = l && syncEl && syncEl.checked;
+  const ls = linkedStartVal(rid);
+  v.currentTime = start;
+  if (withLinked) { l.currentTime = Math.max(0, ls); _both[rid] = true; l.play().catch(() => {}); }
+  v.play().catch(() => {});
+  const onTime = () => {
+    if (v.currentTime >= end || (withLinked && l.currentTime >= ls + (end - start) + 0.05)) {
+      v.pause(); if (withLinked) l.pause();
+      _both[rid] = false;
+      v.removeEventListener('timeupdate', onTime);
+    }
+  };
+  v.addEventListener('timeupdate', onTime);
+}
+async function saveTrim(pid, rid, mode) {
+  const {s: start, e: end} = mainRange(rid);
+  if (!(end > start)) { appAlert('End must be after start.'); return; }
+  const syncEl = $('trimSyncLinked-' + rid);
+  const syncLinked = syncEl ? syncEl.checked : true;
+  const linkedStartEl = $('trimLinkedStart-' + rid);
+  const linkedStart = (syncLinked && linkedStartEl) ? parseFloat(linkedStartEl.value) : null;
+  const lv = $('trimLinkedVideo-' + rid);
+  if (syncLinked && linkedStart !== null) {
+    if (linkedStart < 0) { appAlert('The linked video starts too late for this cut (the matching start would be before its first frame). Move the blue window right, or untick "Also cut".'); return; }
+    if (lv && lv.duration && linkedStart + (end - start) > lv.duration + 0.05) {
+      const ok = await appModal({title: 'Linked video is too short', okLabel: 'Continue',
+        message: `It ends before this cut does, so its trimmed copy will be shorter than this one. Continue anyway?`});
+      if (!ok) return;
+    }
+  }
+  let label = null;
+  if (mode === 'overwrite') {
+    const linkedLabel = _trimLinked[rid];
+    const also = (linkedLabel && syncLinked) ? ` and "${linkedLabel}"` : '';
+    const ok = await appModal({
+      title: 'Overwrite with the trimmed version?', okLabel: 'Overwrite', danger: true,
+      message: `This recording${also} will be replaced by the trimmed footage. The original is kept: use the restore button on its row to undo.`,
+    });
+    if (!ok) return;
+  } else {
+    const suggested = (_trimLabel[rid] || 'Recording') + ' (trimmed)';
+    label = await appModal({title: 'Name this new recording', value: suggested, okLabel: 'Save'});
+    if (!label) return;
+  }
+  const panel = $('trimPanel');
+  panel.innerHTML = '<p class="empty">Trimming…</p>';
+  const res = await fetch(`/projects/${pid}/recordings/${rid}/trim`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({start, end, mode, label, sync_linked: syncLinked, linked_start: linkedStart,
+                          synced: _syncOff[rid] !== undefined}),
+  });
+  if (!res.ok) {
+    panel.innerHTML = '<p class="empty" style="color:var(--bad)">Trim failed — check reference.log / thumbnail_errors.log.</p>';
+    return;
+  }
+  location.reload();
+}
+function drawCharts(history) {
+  const card = document.getElementById('chartCard');
+  if (!history || !history.length) { if (card) card.style.display = 'none'; return; }
+  if (card) card.style.display = '';
+  drawSpark('svgEpLen', 'lblEpLen', history.filter(r => r.episode_length != null).map(r => [r.iteration, r.episode_length]), '#55e0b5', v => v.toFixed(1));
+  drawSpark('svgTimeOut', 'lblTimeOut', history.filter(r => r.time_out != null).map(r => [r.iteration, r.time_out * 100]), '#5b9dfc', v => v.toFixed(1) + '%');
+  drawSpark('svgBodyPos', 'lblBodyPos', history.filter(r => r.body_pos_error != null).map(r => [r.iteration, r.body_pos_error]), '#f0a35b', v => v.toFixed(3));
+  if (document.getElementById('svgReward')) drawSpark('svgReward', 'lblReward', history.filter(r => r.reward != null).map(r => [r.iteration, r.reward]), '#c792f0', v => v.toFixed(2));
+}
+</script>
+<div class="modal-overlay" id="modalOverlay" style="display:none">
+  <div class="modal-card">
+    <h3 class="modal-title" id="modalTitle"></h3>
+    <p class="modal-message" id="modalMessage" style="display:none"></p>
+    <input type="text" class="modal-input" id="modalInput" style="display:none">
+    <select class="modal-input" id="modalSelect" style="display:none"></select>
+    <div class="row" style="justify-content:flex-end; gap:8px; margin-top:18px">
+      <button type="button" class="btn secondary" id="modalCancel">Cancel</button>
+      <button type="button" class="btn secondary" id="modalExtra" style="display:none"></button>
+      <button type="button" class="btn" id="modalOk">OK</button>
+    </div>
+  </div>
+</div>
+<div class="wrap">
+  <div class="topbar">
+    <div class="brand">
+      <a href="/"><div class="name">Robot Motion Studio</div></a>
+      <div class="tag">Video &rarr; Robot Motion Reference</div>
+    </div>
+    <nav class="steps">
+      <a class="step-btn {{ 'active' if active=='guide' }}" href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="14" height="12" rx="2.5"/><path d="M16 10l5-3v10l-5-3z"/></svg>Film</a>
+      <a class="step-btn {{ 'active' if active in ('projects','upload') }}" href="/projects"><span class="step-num">1</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 15V4M12 4l-4 4M12 4l4 4"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>Upload</a>
+      <a class="step-btn {{ 'active' if active=='preview' }} {{ 'muted' if not meta }}" href="{{ '/projects/%s/preview' % meta.id if meta else '/projects' }}"><span class="step-num">2</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="7" r="3.2"/><path d="M5 20c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/></svg>Preview</a>
+      <a class="step-btn {{ 'active' if active=='report' }} {{ 'muted' if not meta }}" href="{{ '/projects/%s/report' % meta.id if meta else '/projects' }}"><span class="step-num">3</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10M11 20V4M18 20v-7"/></svg>Report</a>
+      <a class="step-btn {{ 'active' if active=='train' }} {{ 'muted' if not meta }}" href="{{ '/projects/%s/train' % meta.id if meta else '/projects' }}"><span class="step-num">4</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 18L15 7l2 2L6 20H4v-2z"/></svg>Train</a>
+      <a class="step-btn {{ 'active' if active=='robustness' }} {{ 'muted' if not meta }}" href="{{ '/projects/%s/robustness' % meta.id if meta else '/projects' }}"><span class="step-num">5</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3.5v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9v-5z"/><path d="M9 12l2 2 4-4"/></svg>Robustness</a>
+      <a class="step-btn {{ 'active' if active=='deploy' }} {{ 'muted' if not meta }}" href="{{ '/projects/%s/deploy' % meta.id if meta else '/projects' }}"><span class="step-num">6</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 13V9a4 4 0 018 0v4"/><circle cx="9" cy="16.5" r="1"/></svg>Deploy</a>
+    </nav>
+  </div>
+  {% if meta %}
+  <a class="edit-float {{ 'active' if active=='edit' }}" href="/projects/{{ meta.id }}/editor" title="Hand-edit the training reference in 3D"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 18L15 7l2 2L6 20H4v-2z"/><path d="M13 9l2-2 2 2-2 2"/></svg>Edit</a>
+  {% endif %}
+  {% block content %}{% endblock %}
+  {% if active != 'guide' %}
+  <div class="row between" style="margin-top:4px">
+    {% block footer_back %}<button class="btn secondary" type="button" onclick="history.back()">&larr; Back</button>{% endblock %}
+    {% block footer_action %}{% endblock %}
+  </div>
+  {% endif %}
+</div>
+</body>
+</html>

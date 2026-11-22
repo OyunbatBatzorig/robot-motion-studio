@@ -1,0 +1,729 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card ed2-head">
+  <div class="ed2-title">
+    <h2 class="title">Pose editor</h2>
+    <span class="ed2-dance">{{ meta.name }}</span>
+  </div>
+  <ol class="ed2-steps">
+    <li><i>1</i><b>Look</b><span>Play or scrub the dance in 3D</span></li>
+    <li><i>2</i><b>Choose a moment</b><span>Drag on the chart to pick a time range</span></li>
+    <li><i>3</i><b>Change it</b><span>Pick a tool, or drag a hand or foot</span></li>
+    <li><i>4</i><b>Save</b><span>Check your edits, then save</span></li>
+  </ol>
+</div>
+
+<div class="card" id="loadingCard"><div class="row" style="gap:10px"><div class="spinner"></div><b id="loadingMsg">{% if building %}Building the training reference&hellip; the editor opens by itself when it is ready.{% else %}Loading the reference motion&hellip;{% endif %}</b></div></div>
+
+<div id="editorRoot" style="display:none" class="ed2-layout">
+
+  <div class="card ed2-card ed2-wide">
+    <div class="ed2-sec"><i>1</i><h3>Look at the dance</h3></div>
+    <div id="viewport" class="ed2-viewport"></div>
+    <div class="ed2-transport">
+      <button class="btn secondary" type="button" id="playBtn" title="Play / pause">&#9654;</button>
+      <input type="range" id="scrub" min="0" max="0" value="0">
+      <span id="frameLabel">frame 0 / 0 &middot; 0.00 s</span>
+    </div>
+    <div class="ed2-view">
+      <div class="seg" id="bodySeg"><button type="button" data-v="body" class="on">Robot body</button><button type="button" data-v="skeleton">Skeleton</button></div>
+      <label class="ed2-chk"><input type="checkbox" id="comChk" checked> Centre of mass on the floor</label>
+      <span id="bodyNote" class="ed2-note"></span>
+    </div>
+    <p class="ed2-hint">Drag to turn the camera, scroll to zoom. <b>Drag a coloured ball</b> to re-pose that hand or foot at the current frame:
+      <span class="ed2-dot" style="background:#55e0b5"></span>left hand
+      <span class="ed2-dot" style="background:#f0a35b"></span>right hand
+      <span class="ed2-dot" style="background:#5b9dfc"></span>left foot
+      <span class="ed2-dot" style="background:#f16a6a"></span>right foot.
+      The change is added to your edits on the right.</p>
+  </div>
+
+<div class="ed2-main">
+
+  <div class="card ed2-card">
+    <div class="ed2-sec"><i>2</i><h3>Choose a moment</h3></div>
+    <div class="ed2-chartsrc"><span>Show how fast the</span>
+      <div class="seg" id="chartSrc"><button type="button" data-s="hands" class="on">Hands</button><button type="button" data-s="feet">Feet</button><button type="button" data-s="body">Whole body</button></div>
+      <span>move</span></div>
+    <p class="ed2-sub" id="chartSub"></p>
+    <svg id="speedChart" viewBox="0 0 700 110" class="ed2-chart"></svg>
+    <div class="ed2-range">
+      <label>From <input type="number" id="t0" step="0.01" value="0"> s</label>
+      <button class="btn secondary sm" type="button" id="setT0" title="Use the moment you are looking at as the start">Set to now</button>
+      <label>To <input type="number" id="t1" step="0.01" value="1"> s</label>
+      <button class="btn secondary sm" type="button" id="setT1" title="Use the moment you are looking at as the end">Set to now</button>
+      <span id="rangeLen" class="ed2-len"></span>
+    </div>
+  </div>
+
+  <div class="card ed2-card">
+    <div class="ed2-sec"><i>3</i><h3>Change it</h3></div>
+    <p class="ed2-sub">These tools work on the moment you chose above. Each one is added to your edits first, so you can check it and remove it.</p>
+    <div class="ed2-tools">
+      <div class="ed2-tool">
+        <div class="ed2-tool-h"><span class="ed2-ico">&#10022;</span><b>Smooth shaky movement</b></div>
+        <p>Removes small shake from a body part. The shape of the movement stays.</p>
+        <div class="ed2-fields">
+          <label>Body part<select id="smoothPart"></select></label>
+          <label>Strength<select id="smoothSigma"><option value="0.04">Gentle</option><option value="0.08" selected>Normal</option><option value="0.15">Strong</option></select></label>
+        </div>
+        <button class="btn" type="button" data-add="smooth">Add to my edits</button>
+      </div>
+      <div class="ed2-tool">
+        <div class="ed2-tool-h"><span class="ed2-ico">&#8801;</span><b>Make a movement simpler</b></div>
+        <p>Replaces a busy movement with a more direct one, from its start pose to its end pose.</p>
+        <div class="ed2-fields">
+          <label>Body part<select id="reducePart"></select></label>
+          <label>How much<select id="reduceAmount"><option value="25">A little</option><option value="50" selected>Half</option><option value="75">Mostly</option><option value="100">Completely</option></select></label>
+        </div>
+        <button class="btn" type="button" data-add="reduce">Add to my edits</button>
+      </div>
+      <div class="ed2-tool">
+        <div class="ed2-tool-h"><span class="ed2-ico">&#9202;</span><b>Change the speed</b></div>
+        <p>Plays this moment slower or faster across the whole body. The dance gets longer or shorter.</p>
+        <div class="ed2-fields">
+          <label>Speed<select id="speedFactor"><option value="1.25">A bit slower</option><option value="1.5" selected>Slower</option><option value="2">Twice as slow</option><option value="0.75">A bit faster</option><option value="0.5">Twice as fast</option></select></label>
+        </div>
+        <button class="btn" type="button" data-add="speed">Add to my edits</button>
+      </div>
+      <div class="ed2-tool">
+        <div class="ed2-tool-h"><span class="ed2-ico">&#9986;</span><b>Remove a part</b></div>
+        <p>Cuts this moment out and joins the two sides smoothly. Feet may slide a little at the join, so check the 3D view.</p>
+        <div class="ed2-fields"></div>
+        <button class="btn" type="button" data-add="cut">Add to my edits</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card ed2-card ed2-ai2">
+    <div class="ed2-sec"><span class="ed2-ico">&#10024;</span><h3>Describe it, let AI make the fix <em class="ed2-beta">no key needed</em></h3></div>
+    <p class="ed2-sub">Write what you want in your own words. The page prepares a message for the AI chat you already use (ChatGPT, Gemini, Claude or any other); you paste its answer back and it turns into edits you can check, change or remove.</p>
+    <div class="ed2-ai-steps">
+      <div class="ed2-ai-step">
+        <b><i>a</i>Say what you want</b>
+        <textarea id="aiAsk" rows="3" placeholder="For example: slow down the right hand around 3 seconds, and smooth the shaking in both arms from 5 to 7 seconds."></textarea>
+        <label class="ed2-chk"><input type="checkbox" id="aiSum" checked> Include a short summary of the dance (how fast things move, second by second), so the AI can see where the problems are</label>
+        <div class="ed2-ai-act"><button class="btn" type="button" id="aiCopy">Copy the message for the AI</button>
+          <span class="ed2-note" id="aiCopied"></span></div>
+      </div>
+      <div class="ed2-ai-step">
+        <b><i>b</i>Paste the AI's answer</b>
+        <textarea id="aiReply" rows="4" placeholder="Paste the whole answer here. The page finds the edits in it. Example: [{&quot;op&quot;:&quot;smooth&quot;,&quot;t0&quot;:5,&quot;t1&quot;:7,&quot;part&quot;:&quot;arms&quot;,&quot;sigma&quot;:0.08}]"></textarea>
+        <div class="ed2-ai-act"><button class="btn" type="button" id="aiAdd">Add to my edits</button>
+          <button class="btn secondary" type="button" id="aiFix" style="display:none">Copy a correction message for the AI</button></div>
+        <span class="ed2-note" id="aiMsg"></span>
+      </div>
+    </div>
+    <p class="ed2-sub">The message contains only what you typed, the dance length, the body part names and, if ticked, a small speed summary. It never contains the motion data itself. Nothing is sent from this page. The AI can be wrong, so always look at the result in 3D before you save.</p>
+  </div>
+</div>
+
+<aside class="ed2-side">
+  <div class="card ed2-card ed2-edits">
+    <div class="ed2-sec"><i>4</i><h3>Your edits <span class="ed2-count" id="opsCount">0</span></h3></div>
+    <div id="opsList"></div>
+    <div id="opsErrors"></div>
+    <div class="ed2-undo">
+      <button class="btn secondary sm" type="button" id="undoBtn">Undo last</button>
+      <button class="btn secondary sm" type="button" id="clearBtn">Clear all</button>
+    </div>
+    <button class="btn ed2-save" type="button" id="saveBtn" disabled>Save to project &rarr;</button>
+    <p class="ed2-safe">Nothing in your project changes until you press Save. The previous version is always kept as a fallback.</p>
+  </div>
+</aside>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function() {
+  const pid = "{{ meta.id }}";
+  const PART_LABELS = {everything:"Whole body", joints:"All joints", root:"Body position and turn",
+    legs:"Both legs", left_leg:"Left leg", right_leg:"Right leg", waist:"Waist",
+    arms:"Both arms", left_arm:"Left arm", right_arm:"Right arm"};
+  const DRAG_CHAIN = {left_rubber_hand:"left_arm", right_rubber_hand:"right_arm",
+    left_ankle_roll_link:"left_leg", right_ankle_roll_link:"right_leg"};
+  const DRAG_COLOR = {left_rubber_hand:0x55e0b5, right_rubber_hand:0xf0a35b,
+    left_ankle_roll_link:0x5b9dfc, right_ankle_roll_link:0xf16a6a};
+
+  let DATA = null, ops = [], curFrame = 0, playing = false, lastT = 0;
+
+  const OP_META = {smooth: ["✦", "Smooth shaky movement"], reduce: ["≡", "Simpler movement"], speed: ["⏲", "Change the speed"],
+                   cut: ["✂", "Remove a part"], pose: ["✋", "Re-posed by dragging"]};
+  // a re-pose by dragging: show a hand when a hand was moved, a foot when a foot was moved, and which side
+  function poseInfo(op) {
+    const keys = Object.keys(op.deltas || {}), arm = keys.some(k => /shoulder|elbow|wrist/.test(k)), side = keys.length && keys[0].indexOf("left") === 0 ? "left" : "right";
+    return arm ? ["\u270B", "Moved the " + side + " hand"] : ["\uD83E\uDDB6", "Moved the " + side + " foot"];
+  }
+  function fmtSeg(op) { return op.op === "pose" ? "at " + op.t0.toFixed(2) + " s" : op.t0.toFixed(2) + " – " + op.t1.toFixed(2) + " s"; }
+  function fmtDetail(op) {
+    if (op.op === "smooth") return (PART_LABELS[op.part] || op.part) + ", " + (op.sigma <= 0.05 ? "gentle" : op.sigma >= 0.12 ? "strong" : "normal");
+    if (op.op === "reduce") return (PART_LABELS[op.part] || op.part) + ", " + Math.round(op.amount * 100) + "%";
+    if (op.op === "speed") return op.factor >= 1 ? "×" + op.factor + " slower" : "×" + (1 / op.factor).toFixed(2).replace(/\.?0+$/, "") + " faster";
+    if (op.op === "pose") return Object.keys(op.deltas).length + " joint" + (Object.keys(op.deltas).length === 1 ? "" : "s") + " moved";
+    return "";
+  }
+
+  function renderOpsList() {
+    const el = document.getElementById("opsList");
+    document.getElementById("opsCount").textContent = ops.length;
+    if (!ops.length) {
+      el.innerHTML = '<div class="ed2-empty"><b>No edits yet</b><span>Choose a moment on the chart and pick a tool, or drag a hand or a foot (the coloured balls) in the 3D view.</span></div>';
+    } else {
+      el.innerHTML = ops.map((o, i) => {
+        const m = o.op === "pose" ? poseInfo(o) : (OP_META[o.op] || ["•", o.op]), d = fmtDetail(o);
+        return '<div class="ed2-op" data-go="' + i + '" title="Jump to this moment"><span class="ed2-op-ico">' + m[0] + '</span>' +
+          '<span class="ed2-op-txt"><b>' + m[1] + '</b><em>' + fmtSeg(o) + (d ? " &middot; " + d : "") + '</em></span>' +
+          '<button type="button" class="ed2-op-rm" data-rm="' + i + '" title="Remove this edit">&times;</button></div>';
+      }).join("");
+    }
+    document.getElementById("saveBtn").disabled = ops.length === 0;
+    document.getElementById("undoBtn").disabled = ops.length === 0;
+    document.getElementById("clearBtn").disabled = ops.length === 0;
+    el.querySelectorAll("[data-rm]").forEach(b => b.onclick = e => { e.stopPropagation(); ops.splice(+b.dataset.rm, 1); renderOpsList(); refreshPreview(); });
+    el.querySelectorAll("[data-go]").forEach(r => r.onclick = () => { const o = ops[+r.dataset.go]; playing = false; if (DATA) setFrame(Math.round(o.t0 * DATA.fps)); });
+  }
+
+  // ---- 3D viewport --------------------------------------------------------
+  let scene, camera, renderer, group, raycaster, dragPlane, dragging = null;
+  function toThree(p) { return new THREE.Vector3(p[0], p[2], -p[1]); } // robot Z-up -> three.js Y-up
+
+  function initScene() {
+    const el = document.getElementById("viewport");
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(45, el.clientWidth / el.clientHeight, 0.05, 50);
+    camera.position.set(2.1, 1.5, 2.1);
+    camera.lookAt(0, 0.85, 0);
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(el.clientWidth, el.clientHeight);
+    el.appendChild(renderer.domElement);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+    const dl = new THREE.DirectionalLight(0xffffff, 0.6); dl.position.set(2, 4, 3); scene.add(dl);
+    const grid = new THREE.GridHelper(3, 12, 0x2a3530, 0x1a2420); scene.add(grid);
+    group = new THREE.Group(); scene.add(group);
+    raycaster = new THREE.Raycaster();
+    dragPlane = new THREE.Plane();
+
+    // orbit (minimal, hand-rolled -- no OrbitControls addon needed for this)
+    let rotX = 0.18, rotY = 0.55, dist = 2.6, target = new THREE.Vector3(0, 0.75, 0);
+    function applyCam() {
+      camera.position.set(
+        target.x + dist * Math.sin(rotY) * Math.cos(rotX),
+        target.y + dist * Math.sin(rotX),
+        target.z + dist * Math.cos(rotY) * Math.cos(rotX));
+      camera.lookAt(target);
+    }
+    applyCam();
+    let orbiting = false, lastX = 0, lastY = 0;
+    el.addEventListener("pointerdown", e => {
+      const hit = pickDraggable(e);
+      if (hit) { dragging = hit; el.setPointerCapture(e.pointerId); return; }
+      orbiting = true; lastX = e.clientX; lastY = e.clientY; el.style.cursor = "grabbing";
+    });
+    window.addEventListener("pointermove", e => {
+      if (dragging) { doDrag(e); return; }
+      if (!orbiting) return;
+      rotY -= (e.clientX - lastX) * 0.008;
+      rotX = Math.max(-1.3, Math.min(1.3, rotX + (e.clientY - lastY) * 0.008));
+      lastX = e.clientX; lastY = e.clientY; applyCam();
+    });
+    window.addEventListener("pointerup", e => {
+      if (dragging) { endDrag(); }
+      orbiting = false; el.style.cursor = "grab";
+    });
+    el.addEventListener("wheel", e => { e.preventDefault(); dist = Math.max(0.8, Math.min(8, dist + e.deltaY * 0.0015)); applyCam(); }, { passive: false });
+
+    function pickDraggable(e) {
+      const rect = el.getBoundingClientRect();
+      const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(mouse, camera);
+      const hits = raycaster.intersectObjects(Object.values(markers));
+      if (!hits.length) return null;
+      dragPlane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), hits[0].object.position);
+      return hits[0].object.userData.link;
+    }
+    function doDrag(e) {
+      const rect = el.getBoundingClientRect();
+      const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(mouse, camera);
+      const pt = new THREE.Vector3();
+      raycaster.ray.intersectPlane(dragPlane, pt);
+      if (pt) { markers[dragging].position.copy(pt); renderer.render(scene, camera); }
+    }
+    function endDrag() {
+      const link = dragging; dragging = null;
+      if (!link) return;
+      const p = markers[link].position;
+      const target3 = [p.x, -p.z, p.y]; // three.js Y-up -> robot Z-up
+      ikDrag(link, target3);
+    }
+
+    (function loop(t) {
+      requestAnimationFrame(loop);
+      if (playing && DATA) {
+        if (t - lastT > 1000 / DATA.fps) { lastT = t; curFrame = (curFrame + 1) % DATA.frames; setFrame(curFrame); }
+      }
+      renderer.render(scene, camera);
+    })(0);
+  }
+
+  let boneLines, markers = {};
+  function buildSkeletonObjects() {
+    const mat = new THREE.LineBasicMaterial({ color: 0x8c968f });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(DATA.bones.length * 2 * 3), 3));
+    boneLines = new THREE.LineSegments(geo, mat);
+    group.add(boneLines);
+    const links = new Set(); DATA.bones.forEach(([c, p]) => { links.add(c); links.add(p); });
+    links.forEach(link => {
+      const isDrag = link in DRAG_CHAIN;
+      const g = new THREE.SphereGeometry(isDrag ? 0.035 : 0.016, 14, 10);
+      const m = new THREE.MeshStandardMaterial({ color: isDrag ? DRAG_COLOR[link] : 0x3a443f, emissive: isDrag ? DRAG_COLOR[link] : 0, emissiveIntensity: isDrag ? 0.3 : 0 });
+      const sp = new THREE.Mesh(g, m);
+      sp.userData.link = link;
+      group.add(sp);
+      markers[link] = sp;
+    });
+  }
+
+  // the robot's real body: one mesh per link, placed from that link's position and orientation in this frame
+  let bodyMeshes = [], bodyOn = false;
+  const ROBOT_TO_THREE = new THREE.Matrix4().set(1, 0, 0, 0,  0, 0, 1, 0,  0, -1, 0, 0,  0, 0, 0, 1);   // robot Z-up -> three.js Y-up
+  async function loadRobotBody() {
+    const note = document.getElementById("bodyNote");
+    try {
+      const man = await (await fetch("/projects/" + pid + "/editor/robot")).json();
+      if (!man.links) throw new Error(man.detail || "no meshes");
+      const jobs = [];
+      Object.entries(man.links).forEach(([link, vis]) => vis.forEach(v => jobs.push((async () => {
+        const buf = await (await fetch("/static/robots3d/" + man.robot + "/" + v.file)).arrayBuffer();
+        const nv = new Uint32Array(buf, 0, 2)[0], nf = new Uint32Array(buf, 0, 2)[1];
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(buf, 8, nv * 3), 3));
+        geo.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, 8 + nv * 12, nf * 3), 1));
+        geo.computeVertexNormals();
+        const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(v.color[0], v.color[1], v.color[2]), roughness: 0.55, metalness: 0.1, flatShading: true });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.matrixAutoUpdate = false; mesh.visible = false;
+        group.add(mesh);
+        bodyMeshes.push({ mesh, link, local: new THREE.Matrix4().set(...v.matrix) });
+      })())));
+      await Promise.all(jobs);
+      showBody(true);
+      setFrame(curFrame);
+    } catch (e) { note.textContent = "The robot body could not be loaded, so the skeleton is shown."; showBody(false); }
+  }
+  function showBody(on) {
+    bodyOn = on && bodyMeshes.length > 0;
+    bodyMeshes.forEach(b => { b.mesh.visible = bodyOn; });
+    boneLines.visible = !bodyOn;
+    Object.entries(markers).forEach(([link, m]) => { m.visible = !bodyOn || link in DRAG_CHAIN; });
+    Object.entries(markers).forEach(([link, m]) => { if (link in DRAG_CHAIN) { m.material.depthTest = !bodyOn; m.renderOrder = bodyOn ? 10 : 0; } });
+    document.querySelectorAll("#bodySeg [data-v]").forEach(b => b.classList.toggle("on", (b.dataset.v === "body") === bodyOn));
+  }
+  document.querySelectorAll("#bodySeg [data-v]").forEach(b => b.onclick = () => showBody(b.dataset.v === "body"));
+  const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
+  function updateBody(pose) {
+    if (!bodyOn || !DATA.rots) return;
+    const rots = DATA.rots[curFrame]; if (!rots) return;
+    const idx = DATA.rot_index || (DATA.rot_index = Object.fromEntries(DATA.rot_links.map((n, i) => [n, i])));
+    bodyMeshes.forEach(b => {
+      const i = idx[b.link], p = pose[b.link]; if (i === undefined || !p) return;
+      const q = rots[i]; _q.set(q[0], q[1], q[2], q[3]); _p.set(p[0], p[1], p[2]);
+      _m4.compose(_p, _q, _one);
+      b.mesh.matrix.copy(ROBOT_TO_THREE).multiply(_m4).multiply(b.local);
+      b.mesh.matrixWorldNeedsUpdate = true;
+    });
+  }
+
+  // centre of mass, straight below the body on the floor: white = where the dance starts, orange = path so far, green = now
+  let comNow, comStart, comTrail, comOn = true;
+  function buildComObjects() {
+    const disc = (r, color) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.004, 28), new THREE.MeshBasicMaterial({ color })); group.add(m); return m; };
+    comStart = disc(0.09, 0xf2f2f2); comNow = disc(0.06, 0x33f2a6);
+    comTrail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xff9e26 }));
+    comTrail.frustumCulled = false; group.add(comTrail);
+    document.getElementById("comChk").onchange = e => { comOn = e.target.checked; updateCom(); };
+  }
+  function updateCom() {
+    const ok = comOn && DATA.com && DATA.com.length;
+    [comNow, comStart, comTrail].forEach(o => { o.visible = !!ok; });
+    if (!ok) return;
+    const c = DATA.com, f = Math.min(curFrame, c.length - 1);
+    comNow.position.copy(toThree([c[f][0], c[f][1], 0.004]));
+    comStart.position.copy(toThree([c[0][0], c[0][1], 0.003]));
+    const pts = []; for (let i = 0; i <= f; i++) pts.push(toThree([c[i][0], c[i][1], 0.006]));
+    comTrail.geometry.setFromPoints(pts);
+  }
+
+  function setFrame(f) {
+    curFrame = Math.max(0, Math.min(DATA.frames - 1, f));
+    const pose = DATA.skeleton[curFrame];
+    updateBody(pose);
+    updateCom();
+    const pos = boneLines.geometry.attributes.position.array;
+    DATA.bones.forEach(([c, p], i) => {
+      const a = toThree(pose[c]), b = toThree(pose[p]);
+      pos[i * 6] = a.x; pos[i * 6 + 1] = a.y; pos[i * 6 + 2] = a.z;
+      pos[i * 6 + 3] = b.x; pos[i * 6 + 4] = b.y; pos[i * 6 + 5] = b.z;
+    });
+    boneLines.geometry.attributes.position.needsUpdate = true;
+    Object.keys(markers).forEach(link => { if (pose[link]) markers[link].position.copy(toThree(pose[link])); });
+    document.getElementById("scrub").value = curFrame;
+    document.getElementById("frameLabel").textContent = "frame " + curFrame + " / " + (DATA.frames - 1) + " · " + (curFrame / DATA.fps).toFixed(2) + " s";
+    drawSpeedChart();
+  }
+
+  // ---- hand-speed chart with range drag -----------------------------------
+  // the chart is only a time ruler: it can show how fast the hands, the feet or the whole body move
+  let chartSrc = "hands";
+  const CHART_LINKS = { feet: ["left_ankle_roll_link", "right_ankle_roll_link"] };
+  const CHART_TEXT = {
+    hands: 'The blue line is how fast the hands move. Above the red dashed line (about 3.5 m/s) is too fast to be safe near a person. <b>Drag across the chart</b> to pick the moment you want to change.',
+    feet: 'The blue line is how fast the feet move, to help you find steps and jumps. <b>Drag across the chart</b> to pick the moment you want to change.',
+    body: 'The blue line is the fastest-moving part of the whole body at each moment. <b>Drag across the chart</b> to pick the moment you want to change.' };
+  function chartSeries() { return seriesFor(chartSrc); }
+  function seriesFor(src) {
+    if (src === "hands") return DATA.hand_speed;
+    const sk = DATA.skeleton;
+    DATA._cs = DATA._cs || {};
+    if (DATA._cs[src] && DATA._cs[src].sk === sk) return DATA._cs[src].v;
+    const names = src === "feet" ? CHART_LINKS.feet : Object.keys(sk[0]).filter(k => k !== "pelvis");
+    const v = [0];
+    for (let i = 1; i < sk.length; i++) {
+      let m = 0;
+      names.forEach(nm => { const a = sk[i][nm], b = sk[i - 1][nm]; if (a && b) m = Math.max(m, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * DATA.fps); });
+      v.push(m);
+    }
+    if (v.length > 1) v[0] = v[1];
+    DATA._cs[src] = { sk, v };
+    return v;
+  }
+  document.querySelectorAll("#chartSrc [data-s]").forEach(b => b.onclick = () => {
+    chartSrc = b.dataset.s;
+    document.querySelectorAll("#chartSrc [data-s]").forEach(x => x.classList.toggle("on", x === b));
+    document.getElementById("chartSub").innerHTML = CHART_TEXT[chartSrc];
+    drawSpeedChart();
+  });
+  document.getElementById("chartSub").innerHTML = CHART_TEXT.hands;
+  function drawSpeedChart() {
+    const svg = document.getElementById("speedChart");
+    const hv = chartSeries(), n = hv.length, w = 700, h = 110, pad = 6;
+    const maxY = Math.max(4, ...hv);
+    const x = i => pad + i / (n - 1) * (w - 2 * pad);
+    const y = v => h - pad - v / maxY * (h - 2 * pad);
+    const pts = hv.map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
+    const t0 = parseFloat(document.getElementById("t0").value) || 0;
+    const t1 = parseFloat(document.getElementById("t1").value) || 0;
+    const rx0 = x(t0 * DATA.fps), rx1 = x(t1 * DATA.fps);
+    const cx = x(curFrame);
+    svg.innerHTML =
+      '<rect x="' + Math.min(rx0, rx1) + '" y="0" width="' + Math.abs(rx1 - rx0) + '" height="' + h + '" fill="#55e0b5" opacity="0.12"/>' +
+      (chartSrc === "hands" ? '<line x1="0" y1="' + y(3.5) + '" x2="' + w + '" y2="' + y(3.5) + '" stroke="#f16a6a" stroke-dasharray="4 3" stroke-width="1"/>' : '') +
+      '<polyline points="' + pts + '" fill="none" stroke="#5b9dfc" stroke-width="1.6"/>' +
+      '<line x1="' + cx + '" y1="0" x2="' + cx + '" y2="' + h + '" stroke="#e9ece9" stroke-width="1" opacity="0.6"/>';
+  }
+
+  function setupChartDrag() {
+    const svg = document.getElementById("speedChart");
+    let dragging0 = null;
+    function toTime(e) {
+      const rect = svg.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      return frac * (DATA.frames - 1) / DATA.fps;
+    }
+    svg.addEventListener("pointerdown", e => {
+      const t = toTime(e);
+      document.getElementById("t0").value = t.toFixed(2);
+      document.getElementById("t1").value = t.toFixed(2);
+      dragging0 = true;
+      updateRangeLen(); drawSpeedChart();
+    });
+    window.addEventListener("pointermove", e => {
+      if (!dragging0) return;
+      document.getElementById("t1").value = toTime(e).toFixed(2);
+      updateRangeLen(); drawSpeedChart();
+    });
+    window.addEventListener("pointerup", () => {
+      if (!dragging0) return;
+      dragging0 = false;
+      const a = parseFloat(document.getElementById("t0").value), b = parseFloat(document.getElementById("t1").value);
+      if (a > b) { document.getElementById("t0").value = b.toFixed(2); document.getElementById("t1").value = a.toFixed(2); }
+      updateRangeLen();
+    });
+  }
+
+  function updateRangeLen() {
+    const t0 = parseFloat(document.getElementById("t0").value) || 0;
+    const t1 = parseFloat(document.getElementById("t1").value) || 0;
+    document.getElementById("rangeLen").textContent = (t1 - t0) > 0 ? Math.max(0, (t1 - t0)).toFixed(2) + " s chosen" : "Drag on the chart to choose a moment";
+  }
+
+  // ---- ops / API ------------------------------------------------------------
+  async function ikDrag(link, target) {
+    const chain = DRAG_CHAIN[link];
+    const r = await fetch("/projects/" + pid + "/editor/ik", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ frame: curFrame, chain: chain, target: target, ops: ops })
+    });
+    if (!r.ok) { setFrame(curFrame); return; } // snap back by redrawing from current data
+    const { deltas, miss_m } = await r.json();
+    const note = document.getElementById("bodyNote");
+    if (miss_m > 0.03) { note.textContent = "The " + (chain.includes("leg") ? "foot" : "hand") + " cannot reach that far, so it went as close as it could (" + Math.round(miss_m * 100) + " cm short)."; setTimeout(() => { if (note.textContent.indexOf("cannot reach") > 0) note.textContent = ""; }, 7000); }
+    else note.textContent = "";
+    const t = curFrame / DATA.fps;
+    ops.push({ op: "pose", t0: round2(t), t1: round2(t), deltas: deltas, ramp: 0.3 });
+    renderOpsList();
+    refreshPreview();
+  }
+
+  function round2(x) { return Math.round(x * 100) / 100; }
+
+  function currentOpBase() {
+    const t0 = parseFloat(document.getElementById("t0").value) || 0;
+    const t1 = parseFloat(document.getElementById("t1").value) || 0;
+    return { t0: round2(Math.min(t0, t1)), t1: round2(Math.max(t0, t1)) };
+  }
+
+  document.querySelectorAll("[data-add]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.add, base = currentOpBase();
+      if (base.t1 <= base.t0) { appAlert("Choose a moment first: drag across the chart in step 2, or type From and To.", "Choose a moment"); return; }
+      let op;
+      if (kind === "smooth") op = { op: "smooth", ...base, part: document.getElementById("smoothPart").value, sigma: parseFloat(document.getElementById("smoothSigma").value), ramp: 0.2 };
+      else if (kind === "reduce") op = { op: "reduce", ...base, part: document.getElementById("reducePart").value, amount: parseFloat(document.getElementById("reduceAmount").value) / 100 };
+      else if (kind === "speed") op = { op: "speed", ...base, factor: parseFloat(document.getElementById("speedFactor").value), ramp: 0.3 };
+      else if (kind === "cut") op = { op: "cut", ...base, ramp: 0.2 };
+      ops.push(op); renderOpsList(); refreshPreview();
+    });
+  });
+
+  // ---- describe it, let AI make the fix: copy a message for the person's own Claude chat, paste the answer back ----
+  const AI_KINDS = ["smooth", "reduce", "speed", "cut"];
+  function aiPrompt(ask) {
+    const dur = DATA ? ((DATA.frames - 1) / DATA.fps).toFixed(2) : "?";
+    const base = currentOpBase(), parts = DATA ? DATA.parts.join(", ") : "";
+    const chosen = base.t1 > base.t0 ? "The person has also marked the moment " + base.t0 + " to " + base.t1 + " seconds on the timeline (use it only if the request refers to \"this moment\" or does not give a time).\n" : "";
+    const done = ops.length ? "Edits already made (the dance timeline below is AFTER these edits):\n" + JSON.stringify(ops.filter(o => AI_KINDS.includes(o.op)).map(o => { const c = Object.assign({}, o); delete c.ramp; return c; })) + "\n" : "";
+    return [
+      "You are helping edit the motion of a humanoid robot dance. Turn the request into edit operations as JSON. You only write the edit instructions; a program applies them and a person checks the result.",
+      "",
+      "Request: " + ask.trim(),
+      "",
+      "The dance is " + dur + " seconds long (times are in seconds, from the start). " + chosen + done,
+      "Allowed operations (use only these):",
+      "- {\"op\":\"smooth\",\"t0\":2.0,\"t1\":3.5,\"part\":\"left_arm\",\"sigma\":0.08}  removes small shake. sigma: 0.04 gentle, 0.08 normal, 0.15 strong.",
+      "- {\"op\":\"reduce\",\"t0\":2.0,\"t1\":3.5,\"part\":\"arms\",\"amount\":0.5}  makes a movement simpler. amount: 0.25 a little, 0.5 half, 0.75 mostly, 1 completely.",
+      "- {\"op\":\"speed\",\"t0\":2.0,\"t1\":3.5,\"factor\":1.5}  plays the moment slower (factor above 1, e.g. 1.5, 2) or faster (below 1, e.g. 0.75, 0.5), whole body.",
+      "- {\"op\":\"cut\",\"t0\":2.0,\"t1\":3.5}  removes that moment and joins the two sides smoothly.",
+      "Allowed body parts for \"part\": " + parts + ". There is no separate hand or foot part: use left_arm or right_arm for a hand, left_leg or right_leg for a foot. \"speed\" and \"cut\" always affect the whole body; only \"smooth\" and \"reduce\" can be limited to one body part.",
+      "",
+      (document.getElementById("aiSum").checked ? aiSummary() + "\n" : "") +
+      "Rules: 0 <= t0 < t1 <= " + dur + ". Keep edits as small and local as possible. Do not invent other operations. If a time is missing or unclear, choose a cautious value and say so in one short sentence.",
+      "Reply with the edits as a JSON array inside one ```json code block (an empty array [] if nothing can be done), and at most two short sentences outside it."
+    ].join("\n");
+  }
+  function aiSummary() {     // a small table of speeds so the AI can see where the trouble is; never the motion data itself
+    const fps = DATA.fps, step = Math.max(1, Math.round(fps * 0.5)), h = seriesFor("hands"), f = seriesFor("feet"), b = seriesFor("body"), n = h.length;
+    const mx = (a, i) => Math.max(...a.slice(i, Math.min(n, i + step)));
+    const rows = [];
+    for (let i = 0; i < n; i += step) rows.push((i / fps).toFixed(1) + ", " + mx(h, i).toFixed(1) + ", " + mx(f, i).toFixed(1) + ", " + mx(b, i).toFixed(1));
+    return "Speed summary of the dance, every 0.5 s (fastest value in that half second, in metres per second; a hand speed above 3.5 is too fast to be safe near a person):\ntime_s, hands, feet, whole_body\n" + rows.join("\n");
+  }
+  const AI_OP_ALIAS = { smoothing: "smooth", smoothen: "smooth", simplify: "reduce", reduction: "reduce", slow: "speed", slowdown: "speed", slow_down: "speed", speed_up: "speed", speedup: "speed", retime: "speed", tempo: "speed", speed_change: "speed", trim: "cut", remove: "cut", delete: "cut" };
+  const AI_PART_ALIAS = { both_arms: "arms", two_arms: "arms", both_legs: "legs", two_legs: "legs", whole_body: "everything", body: "everything", all: "everything", all_joints: "joints", joint: "joints", hips: "root", pelvis: "root", torso: "waist" };
+  function aiNum(x) {              // 2.5, "2.5", "2.5s", "1.5x", "50%", "00:03", "1:02.5"
+    if (typeof x === "number") return x;
+    if (typeof x !== "string") return NaN;
+    const t = x.trim().toLowerCase().replace(/×/g, "x");
+    const mmss = t.match(/^(\d+):(\d+(?:\.\d+)?)$/);
+    if (mmss) return Number(mmss[1]) * 60 + Number(mmss[2]);
+    const m = t.match(/^(-?\d+(?:\.\d+)?)\s*(s|sec|secs|seconds?|x|%)?$/);
+    if (!m) return NaN;
+    return m[2] === "%" ? Number(m[1]) / 100 : Number(m[1]);
+  }
+  function aiClean(o, dur, parts) {
+    if (!o || typeof o !== "object") return "this item is not an edit";
+    let kind = String(o.op == null ? "" : o.op).trim().toLowerCase().replace(/[\s-]+/g, "_");
+    kind = AI_OP_ALIAS[kind] || kind;
+    if (!AI_KINDS.includes(kind)) return "unknown operation \"" + o.op + "\" (allowed: " + AI_KINDS.join(", ") + ")";
+    const pick = (...keys) => { for (const k of keys) if (o[k] != null) return aiNum(o[k]); return NaN; };
+    let t0 = pick("t0", "start", "from", "start_time", "begin"), t1 = pick("t1", "end", "to", "end_time", "stop");
+    if (!isFinite(t0) || !isFinite(t1)) return "the start and end times (t0 and t1, in seconds) are missing or not numbers";
+    if (t0 > t1) return "t0 (" + t0 + ") is after t1 (" + t1 + "): t0 must be the start and t1 the end";
+    if (t0 < 0 || t0 >= dur) return "the start " + t0 + " s is outside the dance (0 to " + dur.toFixed(2) + " s)";
+    if (t1 > dur) { if (t1 <= dur + 1) t1 = dur; else return "the end " + t1 + " s is after the end of the dance (" + dur.toFixed(2) + " s)"; }
+    if (t1 - t0 < 0.1) return "the time range is shorter than 0.1 s";
+    const base = { op: kind, t0: round2(t0), t1: round2(t1) };
+    if (kind === "smooth" || kind === "reduce") {
+      let part = String(o.part == null ? "joints" : o.part).trim().toLowerCase().replace(/[\s-]+/g, "_");
+      part = AI_PART_ALIAS[part] || part;
+      if (!parts.includes(part)) return "unknown body part \"" + o.part + "\" (allowed: " + parts.join(", ") + ")";
+      base.part = part;
+    }
+    if (kind === "smooth") { const sg = o.sigma == null ? 0.08 : aiNum(o.sigma); if (!isFinite(sg) || sg < 0.01 || sg > 0.5) return "strength (sigma) must be a number between 0.01 and 0.5"; base.sigma = sg; base.ramp = 0.2; }
+    if (kind === "reduce") { let a = o.amount == null ? 0.5 : aiNum(o.amount); if (a > 1) a = a / 100; if (!isFinite(a) || a <= 0 || a > 1) return "amount must be a number between 0 and 1"; base.amount = a; }
+    if (kind === "speed") { const f = aiNum(o.factor); if (!isFinite(f) || f < 0.25 || f > 4) return "factor must be a number between 0.25 and 4 (above 1 = slower, below 1 = faster)"; base.factor = f; base.ramp = 0.3; }
+    if (kind === "cut") base.ramp = 0.2;
+    return base;
+  }
+  function aiTryParse(t) {       // forgiving: smart quotes, comments, trailing commas, loose objects without the surrounding [ ]
+    t = t.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/^\s*\/\/.*$/gm, "").replace(/,\s*([\]}])/g, "$1").trim();
+    const tries = [t, "[" + t + "]"];
+    if (!/"/.test(t) && /'/.test(t)) tries.push(t.replace(/'/g, '"'), "[" + t.replace(/'/g, '"') + "]");     // Python-style quotes
+    for (const x of tries) {
+      try {
+        const v = JSON.parse(x);
+        if (Array.isArray(v)) return v;
+        if (v && typeof v === "object") {
+          if (v.op) return [v];
+          for (const k of Object.keys(v)) if (Array.isArray(v[k]) && v[k].some(it => it && it.op)) return v[k];
+        }
+      } catch (err) {}
+    }
+    return null;
+  }
+  function aiExtract(text) {      // finds the edits in whatever the AI wrote around them
+    const cands = [], fence = text.match(/```[a-z]*\s*([\s\S]*?)```/i);
+    if (fence) cands.push(fence[1]);
+    const a = text.indexOf("["), b = text.lastIndexOf("]"); if (a >= 0 && b > a) cands.push(text.slice(a, b + 1));
+    const c = text.indexOf("{"), e = text.lastIndexOf("}"); if (c >= 0 && e > c) cands.push(text.slice(c, e + 1));
+    cands.push(text);
+    for (const t of cands) { const v = aiTryParse(t); if (v) return v; }
+    return null;
+  }
+  document.getElementById("aiCopy").onclick = async () => {
+    const ask = document.getElementById("aiAsk").value, note = document.getElementById("aiCopied");
+    if (ask.trim().length < 4) { note.textContent = "Write what you want first."; return; }
+    const text = aiPrompt(ask);
+    try { await navigator.clipboard.writeText(text); }
+    catch (err) { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand("copy"); } catch (e2) {} t.remove(); }
+    note.textContent = "Copied. Paste it into your AI chat, then paste its answer on the right.";
+  };
+  let lastBad = [], fixMode = "errors";
+  document.getElementById("aiFix").onclick = async () => {
+    const text = fixMode === "format"
+      ? ["I could not read your answer: a program reads it, so it must be in an exact format.",
+         "Please reply again with ONLY a JSON array inside one ```json code block, like this example (use the operations and body parts I gave you):",
+         "```json", '[{"op":"smooth","t0":5.0,"t1":7.0,"part":"arms","sigma":0.08},{"op":"speed","t0":2.5,"t1":3.5,"factor":1.5}]', "```",
+         "No other text is needed."].join("\n")
+      : ["Some of your edits could not be used:", ...lastBad.map(b => "- " + b), "",
+      "Please reply again with a corrected JSON array inside one ```json code block, using only the allowed operations and body parts and times inside the dance. Keep the edits that were fine."].join("\n");
+    try { await navigator.clipboard.writeText(text); } catch (err) { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand("copy"); } catch (e2) {} t.remove(); }
+    document.getElementById("aiMsg").textContent = "Copied. Paste it into the same AI chat, then paste its new answer above.";
+  };
+  document.getElementById("aiAdd").onclick = () => {
+    const msg = document.getElementById("aiMsg"), text = document.getElementById("aiReply").value;
+    if (!text.trim()) { msg.textContent = "Paste the answer from the AI first."; return; }
+    const list = aiExtract(text);
+    if (!list) { fixMode = "format"; document.getElementById("aiFix").textContent = "Copy a format reminder for the AI"; document.getElementById("aiFix").style.display = "";
+      msg.textContent = "I could not find any edits in that answer. The page can only read the JSON format it asked for, not free text. Copy the reminder below, send it to the same AI chat, then paste its new answer."; return; }
+    if (!list.length) { msg.textContent = "The AI found nothing to change. Try describing it more exactly."; return; }
+    const dur = (DATA.frames - 1) / DATA.fps, bad = [], good = [];
+    list.slice(0, 10).forEach((o, i) => { const r = aiClean(o, dur, DATA.parts); if (typeof r === "string") bad.push("Edit " + (i + 1) + ": " + r); else good.push(r); });
+    if (good.length) { good.forEach(o => ops.push(o)); renderOpsList(); refreshPreview(); document.getElementById("aiReply").value = ""; }
+    lastBad = bad; fixMode = "errors";
+    document.getElementById("aiFix").textContent = "Copy a correction message for the AI";
+    document.getElementById("aiFix").style.display = bad.length ? "" : "none";
+    msg.textContent = (good.length ? "Added " + good.length + " edit" + (good.length > 1 ? "s" : "") + ". Check them in 3D; click one to jump there, or remove it. " : "") + (bad.length ? "Skipped: " + bad.join("; ") : "") + (list.length > 10 ? " Only the first 10 were used." : "");
+  };
+
+  document.getElementById("undoBtn").onclick = () => { ops.pop(); renderOpsList(); refreshPreview(); };
+  document.getElementById("clearBtn").onclick = () => { ops = []; renderOpsList(); refreshPreview(); };
+
+  let previewTimer = null;
+  function refreshPreview() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async () => {
+      const errEl = document.getElementById("opsErrors");
+      if (!ops.length) { errEl.innerHTML = ""; DATA._preview = null; setFrame(curFrame); return; }
+      const r = await fetch("/projects/" + pid + "/editor/preview", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ops })
+      });
+      const data = await r.json();
+      if (!r.ok) { errEl.innerHTML = '<div class="banner" style="border-color:var(--bad)"><span>' + (data.detail || "preview failed") + '</span></div>'; return; }
+      if (data.errors && data.errors.length) {
+        errEl.innerHTML = '<div class="banner" style="border-color:var(--warn)"><span>' + data.errors.map(e => "Edit " + (e.index + 1) + ": " + e.message).join(" · ") + '</span></div>';
+      } else errEl.innerHTML = "";
+      DATA.skeleton = data.skeleton; if (data.rots) DATA.rots = data.rots; if (data.com) DATA.com = data.com; DATA.hand_speed = data.hand_speed; DATA.frames = data.frames;
+      document.getElementById("scrub").max = DATA.frames - 1;
+      setFrame(Math.min(curFrame, DATA.frames - 1));
+    }, 250);
+  }
+
+  let leaving = false;          // true while saving or after the person chose to leave: no more questions
+  async function saveOps(goTo) {
+    if (!ops.length) return;
+    leaving = true;
+    document.getElementById("saveBtn").disabled = true;
+    document.getElementById("saveBtn").textContent = "Saving\u2026";
+    await fetch("/projects/" + pid + "/editor/save", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ops })
+    });
+    window.location.href = goTo || "/projects/" + pid + "/train";
+  }
+  document.getElementById("saveBtn").onclick = () => saveOps();
+
+  // ---- unsaved edits: ask before leaving, so they are not lost by accident ----
+  const unsaved = () => ops.length > 0 && !leaving;
+  window.addEventListener("beforeunload", e => { if (unsaved()) { e.preventDefault(); e.returnValue = ""; } });   // closing the tab, reloading, the Back button
+  document.addEventListener("click", async e => {                                                                  // links inside the app
+    const a = e.target.closest && e.target.closest("a[href]");
+    if (!a || !unsaved() || a.target === "_blank" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const url = new URL(a.href, location.href);
+    if (url.origin !== location.origin || (url.pathname === location.pathname && url.hash)) return;
+    e.preventDefault();
+    const n = ops.length;
+    const choice = await appModal({ title: "Save your edits first?", message: "You have " + n + " edit" + (n > 1 ? "s" : "") + " that " + (n > 1 ? "are" : "is") + " not saved yet. If you leave now, " + (n > 1 ? "they" : "it") + " will be lost.",
+      okLabel: "Save and leave", extraLabel: "Leave without saving", cancelLabel: "Stay here" });
+    if (choice === true) saveOps(url.href);
+    else if (choice === "extra") { leaving = true; location.href = url.href; }
+  }, true);
+
+  document.getElementById("scrub").addEventListener("input", e => { playing = false; setFrame(+e.target.value); });
+  document.getElementById("playBtn").addEventListener("click", () => { playing = !playing; document.getElementById("playBtn").innerHTML = playing ? "&#10074;&#10074;" : "&#9654;"; });
+  document.getElementById("setT0").onclick = () => { document.getElementById("t0").value = (curFrame / DATA.fps).toFixed(2); updateRangeLen(); drawSpeedChart(); };
+  document.getElementById("setT1").onclick = () => { document.getElementById("t1").value = (curFrame / DATA.fps).toFixed(2); updateRangeLen(); drawSpeedChart(); };
+  document.getElementById("t0").addEventListener("change", () => { updateRangeLen(); drawSpeedChart(); });
+  document.getElementById("t1").addEventListener("change", () => { updateRangeLen(); drawSpeedChart(); });
+
+  const BUILDING = {{ 'true' if building else 'false' }};
+  async function waitForBuild() {     // the reference is still being built: wait here, then reload into the editor
+    for (;;) {
+      await new Promise(r => setTimeout(r, 3000));
+      let d; try { d = await (await fetch("/projects/" + pid + "/report/status")).json(); } catch (e) { continue; }
+      if (d.status === "reference_ready") { location.replace("/projects/" + pid + "/editor"); return; }
+      if (d.status === "error") {
+        document.getElementById("loadingCard").innerHTML = '<div class="banner" style="border-color:var(--bad)"><span>The reference could not be built. See the <a href="/projects/' + pid + '/train">Train page</a> for the reason.</span></div>';
+        return;
+      }
+    }
+  }
+  async function boot() {
+    if (BUILDING) { waitForBuild(); return; }
+    const r = await fetch("/projects/" + pid + "/editor/data");
+    if (!r.ok) { document.getElementById("loadingCard").innerHTML = '<div class="banner" style="border-color:var(--bad)"><span>Could not load the reference motion.</span></div>'; return; }
+    DATA = await r.json();
+    ["smoothPart", "reducePart"].forEach(id => {
+      const sel = document.getElementById(id);
+      sel.innerHTML = DATA.parts.map(p => '<option value="' + p + '">' + (PART_LABELS[p] || p) + '</option>').join("");
+      sel.value = "joints";
+    });
+    document.getElementById("t1").value = Math.min(1, (DATA.frames - 1) / DATA.fps).toFixed(2);
+    updateRangeLen();
+    document.getElementById("scrub").max = DATA.frames - 1;
+    document.getElementById("editorRoot").style.display = "";      // the 3D view needs a real size, so show the page first
+    initScene();
+    buildSkeletonObjects();
+    buildComObjects();
+    setupChartDrag();
+    setFrame(0);
+    loadRobotBody();
+    renderOpsList();
+    document.getElementById("loadingCard").style.display = "none";
+    window.addEventListener("resize", () => { const el = document.getElementById("viewport"); if (!el.clientWidth) return; camera.aspect = el.clientWidth / el.clientHeight; camera.updateProjectionMatrix(); renderer.setSize(el.clientWidth, el.clientHeight); });
+  }
+  boot();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,414 @@
+{% extends "base.html" %}
+{% macro person(kind) %}
+<svg viewBox="0 0 60 80" class="pv-fig" aria-hidden="true">
+  <circle cx="30" cy="12" r="7.5"/>
+  {% if kind == 'male' %}<path d="M14 30c0-4 4-7 16-7s16 3 16 7v20h-5v26h-9V54h-4v22h-9V50h-5z"/>
+  {% elif kind == 'female' %}<path d="M18 30c0-4 3-7 12-7s12 3 12 7l2 20h-6l5 8H15l5-8h-6z M23 58h14v18h-5V62h-4v14h-5z"/>
+  {% else %}<path d="M16 30c0-4 4-7 14-7s14 3 14 7v20h-5v26h-8V54h-2v22h-8V50h-5z"/>{% endif %}
+</svg>
+{% endmacro %}
+{% macro robot_fig() %}
+<svg viewBox="0 0 60 80" class="pv-fig" aria-hidden="true">
+  <rect x="23" y="4" width="14" height="12" rx="3"/><rect x="26" y="17" width="8" height="4"/>
+  <rect x="15" y="22" width="30" height="26" rx="4"/><rect x="6" y="24" width="7" height="24" rx="3"/><rect x="47" y="24" width="7" height="24" rx="3"/>
+  <rect x="19" y="50" width="9" height="26" rx="3"/><rect x="32" y="50" width="9" height="26" rx="3"/>
+</svg>
+{% endmacro %}
+{% block content %}
+<div class="card">
+  <h2 class="title">Preview: choose how your dance is shown</h2>
+  <p class="lead">Pick an avatar and a robot for <b>{{ meta.name }}</b>. Nothing runs yet; this only records your choice so the next steps use it.</p>
+</div>
+
+<div class="card how-card">
+  <h3 class="title" style="font-size:1rem; margin-bottom:4px">How it works</h3>
+  <p class="lead" style="font-size:.85rem; margin-bottom:14px">Your video is turned into body motion in stages. You choose where the motion ends up.</p>
+  <div class="flow">
+    <div class="flow-step"><span class="flow-n">1</span><b>Your video</b><span>The recordings you uploaded.</span></div>
+    <div class="flow-step"><span class="flow-n">2</span><b>Keypoints</b><span>An AI model finds the dancer's joints (shoulders, elbows, hips, knees ...) in every frame.</span></div>
+    <div class="flow-step"><span class="flow-n">3</span><b>Avatar</b><span>The keypoints become 3D body motion, shown on a human body. <em>This is the human version of your dance.</em></span></div>
+    <div class="flow-step"><span class="flow-n">4</span><b>Robot</b><span>That human motion is copied onto the robot's own body. <em>This is the robot version of your dance.</em></span></div>
+  </div>
+  <details class="why-details">
+  <summary class="why-head">Why do I have to choose?</summary>
+  <div class="why-grid">
+    <div class="why-card">
+      <div class="why-top"><span class="why-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="7" r="3.2"/><path d="M5 20c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/></svg></span><span class="why-tag">Just for looks</span></div>
+      <b>Avatar</b>
+      <p>Only changes the human body your movement is shown on. It is for you to check that the motion was understood correctly.</p>
+      <p class="why-hint">Neutral is fine for most people. You do not need to pick a specific one.</p>
+    </div>
+    <div class="why-card why-key">
+      <div class="why-top"><span class="why-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="3" width="8" height="6" rx="2"/><rect x="6" y="10" width="12" height="7" rx="2"/><path d="M9 17v4M15 17v4M3 12h3M18 12h3"/></svg></span><span class="why-tag key">This one matters</span></div>
+      <b>Robot</b>
+      <p>Robots have different bodies, numbers of joints and joint limits, so the same dance becomes a different set of joint angles for each.</p>
+      <p>Your choice decides which robot the motion is copied onto, and which body the checks in the <b>Report</b> step use: feet floating, joints past their limits, body parts colliding.</p>
+      <p class="why-hint">Choose the robot you plan to run the dance on.</p>
+    </div>
+    <div class="why-card">
+      <div class="why-top"><span class="why-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 18l4-6 4 3 4-8 4 5"/><path d="M4 20h16"/></svg></span><span class="why-tag">What you get</span></div>
+      <b>The result</b>
+      <p>For any robot, the result is its joint angles over time. You can take it and train with it on your own setup.</p>
+      <p class="why-hint">Right now, training, editing and deploying inside this tool are set up for <b>Unitree G1</b> only. Other robots would need a small robot profile first (planned).</p>
+    </div>
+  </div>
+  </details>
+</div>
+
+<div class="card">
+  <div class="row between" style="margin-bottom:10px">
+    <h3 class="title" style="font-size:1rem; margin:0">Avatar</h3>
+    <span class="pv-saved" id="avSaved"></span>
+  </div>
+  <div class="pv-grid" role="radiogroup" aria-label="Avatar">
+    {% for a in avatars %}
+    <div class="pv-card {{ 'sel' if pv.avatar == a.id }}" data-kind="avatar" data-id="{{ a.id }}" role="radio" tabindex="0" aria-checked="{{ 'true' if pv.avatar == a.id else 'false' }}">
+      <img class="pv-img" src="/static/avatars/{{ a.id }}.png" alt="{{ a.name }}">
+      <b>{{ a.name }}</b><span class="pv-desc">{{ a.desc }}</span>
+    </div>
+    {% endfor %}
+    {% for a in pv.custom_avatars %}
+    <div class="pv-card {{ 'sel' if pv.avatar == a.id }}" data-kind="avatar" data-id="{{ a.id }}" role="radio" tabindex="0" aria-checked="{{ 'true' if pv.avatar == a.id else 'false' }}">
+      {{ person('neutral') }}
+      <b>{{ a.name }}</b><span class="pv-desc">Your own avatar file ({{ (a.size/1048576)|round(1) }} MB). It is saved, but cannot be drawn in results yet.</span>
+      <button type="button" class="pv-x" title="Remove" onclick="event.stopPropagation(); removeChoice('{{ a.id }}')">&times;</button>
+    </div>
+    {% endfor %}
+    <div class="pv-card pv-add" id="avAdd" role="button" tabindex="0" onclick="$('avFile').click()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();$('avFile').click();}">
+      <span class="pv-plus">+</span><b>Add your own avatar</b><span class="pv-desc">Optional. A .glb, .gltf, .vrm, .fbx or .obj file. Drawing it in results comes later; Neutral, Male and Female work now.</span>
+    </div>
+  </div>
+  <input type="file" id="avFile" accept=".glb,.gltf,.vrm,.fbx,.obj" style="display:none" onchange="uploadAvatar(this)">
+  <div class="dup-warn" id="avErr" style="margin-top:8px"></div>
+</div>
+
+<div class="card">
+  <div class="row between" style="margin-bottom:10px">
+    <h3 class="title" style="font-size:1rem; margin:0">Robot</h3>
+    <span class="pv-saved" id="rbSaved"></span>
+  </div>
+  <div class="pv-grid" role="radiogroup" aria-label="Robot">
+    {% for r in robots %}
+    <div class="pv-card {{ 'sel' if pv.robot == r.id }} {{ 'off' if not r.ready }}" data-kind="robot" data-id="{{ r.id }}" data-ready="{{ 1 if r.ready else 0 }}"
+         role="radio" tabindex="{{ 0 if r.ready else -1 }}" aria-checked="{{ 'true' if pv.robot == r.id else 'false' }}" {{ 'aria-disabled=true' if not r.ready }}>
+      <img class="pv-img" src="/static/robots/{{ r.id }}.png" alt="{{ r.name }}">
+      <b>{{ r.name }}</b>
+      <span class="pv-meta">{{ r.maker }}{% if r.dof %} &middot; {{ r.dof }} joints{% endif %}</span>
+      {% if r.full %}<span class="pill ok" style="align-self:flex-start" title="{{ r.note }}">Recommended</span>{% endif %}
+      <div class="pv-checks" {% if r.note %}title="{{ r.note }}"{% endif %}>
+        <span class="pv-chk {{ 'ok' if r.urdf else 'no' }}"><i>{{ '\u2713' if r.urdf else '\u2715' }}</i>URDF downloaded</span>
+        <span class="pv-chk {{ 'ok' if r.gmr else 'no' }}"><i>{{ '\u2713' if r.gmr else '\u2715' }}</i>GMR supported</span>
+      </div>
+    </div>
+    {% endfor %}
+    {% for r in pv.custom_robots %}
+    <div class="pv-card {{ 'sel' if pv.robot == r.id }}" data-kind="robot" data-id="{{ r.id }}" data-ready="1" role="radio" tabindex="0" aria-checked="{{ 'true' if pv.robot == r.id else 'false' }}">
+      {{ robot_fig() }}
+      <b>{{ r.name }}</b>
+      <span class="pv-meta">Your URDF &middot; {{ r.dof }} joints &middot; {{ r.links }} links</span>
+      <div class="pv-checks" title="{{ r.path }}">
+        <span class="pv-chk ok"><i>&#10003;</i>URDF downloaded</span>
+        <span class="pv-chk no"><i>&#10005;</i>GMR supported</span>
+      </div>
+      <button type="button" class="pv-x" title="Remove from this list (the file is not deleted)" onclick="event.stopPropagation(); removeChoice('{{ r.id }}')">&times;</button>
+    </div>
+    {% endfor %}
+    <div class="pv-card pv-add" id="rbAdd" role="button" tabindex="0" onclick="toggleRobotForm()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleRobotForm();}">
+      <span class="pv-plus">+</span><b>Add your own robot</b><span class="pv-desc">Optional. Point to a URDF file on this computer.</span>
+    </div>
+  </div>
+  <div id="rbForm" class="pv-form" style="display:none">
+    <label>Path to the URDF file
+      <input type="text" id="rbPath" placeholder="/home/you/robots/agibot_a2/urdf/robot.urdf" autocomplete="off">
+    </label>
+    <label>Name (optional)
+      <input type="text" id="rbName" placeholder="e.g. AgiBot A2" autocomplete="off" style="max-width:260px">
+    </label>
+    <p class="sync-note" style="margin:0">Prefer a <b>simplified</b> URDF (lighter meshes, no fingers) if the maker offers one: it loads faster and gives fewer false collision warnings. A full URDF can work too.
+      For now this records the robot and counts its joints; connecting it to the retargeting step comes later.</p>
+    <div class="row" style="gap:8px">
+      <button type="button" class="btn" onclick="addRobot()">Check &amp; add</button>
+      <button type="button" class="btn secondary" onclick="toggleRobotForm()">Cancel</button>
+    </div>
+    <div class="dup-warn" id="rbErr"></div>
+  </div>
+  <details class="why-details gmr-details">
+    <summary class="why-head">Which robots can I add? <span class="gmr-count">{{ gmr_robots|length }} supported by GMR</span></summary>
+    <p class="gmr-intro">The retargeting tool (<span class="tag">GMR</span>) already knows how to copy human motion onto these robots. If your robot is on this list, adding it is straightforward. If it is not, it can still be added, but its body parts first have to be matched to the human body (a setup step, planned).</p>
+    <div class="gmr-list">
+      {% for name, maker, dof in gmr_robots %}
+      <div class="gmr-item {{ 'here' if name in ('Unitree G1', 'Unitree H1') }}">
+        <b>{{ name }}</b>
+        <span>{{ maker }} &middot; {{ dof }} joints</span>
+        {% if name in ('Unitree G1', 'Unitree H1') %}<em>Shown above</em>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <div class="gmr-note"><span class="pv-chk no"><i>&#10005;</i></span>
+      <span>AgiBot A2 and A3 are not on this list: they still need that body-part matching. Joint counts exclude the free-floating base.</span></div>
+  </details>
+</div>
+
+
+<details class="card fold" id="rtCard" {% if rhidden %}style="display:none"{% endif %}>
+  <summary><h3 class="title">Retargeting settings <span class="rt-adv">advanced</span></h3>
+    <span class="fold-sub">How the robot copies your body: leg length, hands, chest, smoothing</span>
+    <span class="pv-saved" id="rtSaved"></span><i class="fold-arrow" aria-hidden="true"></i></summary>
+  <p class="lead" style="font-size:.82rem; margin-top:0; margin-bottom:12px">A robot's body is not the same shape as yours. These settings decide how the robot copies your body. Each picture shows the part of the body you are changing.</p>
+  <div class="rt-presets">
+    <button type="button" class="btn secondary" onclick="rtPreset('default')">GMR defaults</button>
+    <button type="button" class="btn secondary" onclick="rtPreset('hands')" title="Hands and elbows are matched harder: they land closer to the dancer's, but the body may twist more.">Follow the hands closely</button>
+    <button type="button" class="btn secondary" onclick="rtPreset('chest')" title="Keeps the chest more upright and in line with the dancer's, at the cost of hand accuracy.">Keep the chest upright</button>
+  </div>
+  <div class="rt-grid">
+    {% macro fig(hl) %}
+    <svg viewBox="0 0 60 100" class="rt-fig" aria-hidden="true">
+      <g class="fb">
+        <circle cx="30" cy="9" r="7" class="{{ 'h' if hl == 'head' }}"/>
+        <rect x="27" y="15" width="6" height="6" rx="3"/>
+        <!-- arms: upper arm, forearm, hand -->
+        <path d="M18 25 L11 41" class="limb {{ 'h' if hl == 'arms' }}"/><path d="M11 41 L10 57" class="limb {{ 'h' if hl == 'arms' }}"/>
+        <path d="M42 25 L49 41" class="limb {{ 'h' if hl == 'arms' }}"/><path d="M49 41 L50 57" class="limb {{ 'h' if hl == 'arms' }}"/>
+        <circle cx="10" cy="61" r="4" class="{{ 'h' if hl == 'hands' }}"/><circle cx="50" cy="61" r="4" class="{{ 'h' if hl == 'hands' }}"/>
+        <!-- legs: thigh, shin, foot -->
+        <path d="M25 52 L24 73" class="limb leg {{ 'h' if hl == 'legs' }}"/><path d="M24 73 L24 91" class="limb leg {{ 'h' if hl == 'legs' }}"/>
+        <path d="M35 52 L36 73" class="limb leg {{ 'h' if hl == 'legs' }}"/><path d="M36 73 L36 91" class="limb leg {{ 'h' if hl == 'legs' }}"/>
+        <ellipse cx="22.5" cy="95" rx="5.5" ry="3" class="{{ 'h' if hl == 'legs' }}"/><ellipse cx="37.5" cy="95" rx="5.5" ry="3" class="{{ 'h' if hl == 'legs' }}"/>
+        <!-- chest and hips -->
+        <path d="M19 24 Q19 20 24 20 H36 Q41 20 41 24 L39 38 H21 Z" class="{{ 'h' if hl in ('torso', 'chest') }}"/>
+        <path d="M21 38 H39 L41 52 Q41 55 37 55 H23 Q19 55 19 52 Z" class="{{ 'h' if hl == 'torso' }}"/>
+      </g>
+    </svg>
+    {% endmacro %}
+    {% for key, part, hl, title, what, when in [
+      ('scale_legs', 'legs', 'legs', 'Leg length', 'Before copying you, the robot makes your legs a bit shorter or longer so they fit its own body.', 'Make them shorter if the robot cannot reach where your feet go. Make them longer if its legs look too bent.'),
+      ('scale_torso', 'body', 'torso', 'Body size', 'The same for your hips and chest: the robot makes them smaller or bigger to fit its own body.', 'You usually do not need to change this.'),
+      ('scale_arms', 'arms', 'arms', 'Arm length', 'The same for your arms: the robot makes them shorter or longer to fit its own body.', 'Shorter keeps the robot\'s hands closer to its body. Longer makes it reach further out.')] %}
+    <div class="rt-item" data-key="{{ key }}" data-kind="scale" data-part="{{ part }}">
+      {{ fig(hl) }}
+      <div class="rt-main">
+        <div class="rt-title">{{ title }} <span class="rt-def">GMR default: <span class="rt-defpct">{{ (rdef[key] * 100)|round|int }}</span>%</span></div>
+        <div class="rt-what">{{ what }}</div>
+        <div class="rt-when"><b>When to change it:</b> {{ when }}</div>
+        <div class="rt-slide"><span>Shorter</span><input type="range" min="{{ (rlimits[key][0] * 100)|int }}" max="{{ (rlimits[key][1] * 100)|int }}" step="5" value="{{ (rcur[key] * 100)|round|int }}" data-key="{{ key }}" oninput="rtInput(this)"><span>Longer</span><output></output></div>
+        <div class="rt-say"></div>
+      </div>
+    </div>
+    {% endfor %}
+    {% for key, hl, title, what, lv in [
+      ('hands_weight', 'hands', 'Match the hands', 'Should the robot\'s hands and elbows end up exactly where yours are?',
+        [(3, 'Not exactly', 'Hands and elbows can be a bit off. In return the body moves less and stays calmer.'), (10, 'Normal', 'A good balance between hands and a calm body. The usual choice.'), (25, 'Quite closely', 'Hands and elbows land closer to yours, but the body may twist or lean more to get there.'), (50, 'As closely as possible', 'Hands match best, but the body may twist, lean and jump the most.')]),
+      ('chest_weight', 'chest', 'Keep the chest like yours', 'Should the robot\'s chest point the same way as your chest?',
+        [(0, 'No, move freely', 'The chest is allowed to turn and lean on its own to help the arms reach. It may point somewhere different from yours.'), (10, 'Normal', 'A good balance. The chest mostly follows yours.'), (30, 'Quite closely', 'The chest stays closer to the way yours points, but the hands may miss a little.'), (60, 'As closely as possible', 'The chest copies yours as much as it can, but the hands may miss more.')])] %}
+    <div class="rt-item" data-key="{{ key }}" data-kind="level" data-levels='{{ lv|tojson }}'>
+      {{ fig(hl) }}
+      <div class="rt-main">
+        <div class="rt-title">{{ title }} <span class="rt-def">GMR's choice for this robot: <span class="rt-defname"></span></span></div>
+        <div class="rt-what">{{ what }}</div>
+        <div class="seg rt-seg" role="radiogroup">{% for v, name, say in lv %}<button type="button" data-v="{{ v }}" onclick="rtLevel(this)">{{ name }}</button>{% endfor %}</div>
+        <div class="rt-say"></div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="rt-tip">Not sure? Leave everything on <b>GMR defaults</b>. After you change something, open <b>Report</b> and press <b>Generate result</b> again to see the difference.</p>
+  <div class="row" style="gap:8px; margin-top:12px; flex-wrap:wrap">
+    <button type="button" class="btn" onclick="rtSave()">Save settings</button>
+    <button type="button" class="btn secondary" onclick="rtPreset('default')">Reset</button>
+    <span class="sync-note" id="rtNote" style="margin:0"></span>
+  </div>
+  <div class="rt-smooth">
+    <span class="sm-lab">Smoothing</span>
+    <div class="seg" id="rtSmooth"><button data-lvl="off" onclick="rtSmooth('off')">Off</button><button data-lvl="normal" onclick="rtSmooth('normal')">Normal</button><button data-lvl="extra" onclick="rtSmooth('extra')">Extra</button></div>
+    <span class="sync-note" style="margin:0">Keeps each frame close to the one before. Fewer joint snaps, but the robot may lag a little in fast moves.</span>
+  </div>
+</details>
+<details class="card fold gf-card" id="gfCard">
+  <summary><h3 class="title">Feet on the floor <span class="rt-adv">recommended: on</span></h3>
+    <span class="fold-sub">Keeps the robot's standing foot exactly on the floor</span>
+    <span class="gf-state" id="gfState"></span><i class="fold-arrow" aria-hidden="true"></i></summary>
+  <div class="rt-smooth" style="border-top:0; margin-top:4px; padding-top:0">
+    <span class="sm-lab">Put the standing foot on the floor</span>
+    <div class="seg" id="gfSeg"><button data-g="on" onclick="gfSet('on')">On</button><button data-g="off" onclick="gfSet('off')">Off</button></div>
+    <span class="sync-note" id="gfSaved" style="margin:0"></span>
+  </div>
+  <details class="gf-tune" id="gfTune">
+    <summary>Fine-tune <span class="gf-tune-state" id="gfTuneState"></span></summary>
+    <div class="gf-presets">
+      <button type="button" class="btn secondary sm" data-p="keep" onclick="gfPreset('keep')" title="A foot within 2 cm of the floor is standing; both feet above 4 cm is a hop. Small hops stay.">Keep hops <em>recommended</em></button>
+      <button type="button" class="btn secondary sm" data-p="press" onclick="gfPreset('press')" title="The older, stronger rule: cleaner feet, but hops lower than about 10 cm are pressed down.">Press everything to the floor</button>
+    </div>
+    <div class="gf-fields">
+      <label>Standing: a foot within <span class="lim-field"><input type="number" id="gfLo" step="0.5" min="0.5" max="5" onchange="gfFields()"><em>cm</em></span> of the floor is on the floor</label>
+      <label>Jump: both feet above <span class="lim-field"><input type="number" id="gfHi" step="0.5" min="1.5" max="15" onchange="gfFields()"><em>cm</em></span> keep their height</label>
+    </div>
+    <p class="gf-why" style="margin:8px 0 0">Lower numbers keep more of a hop, but if the body height measured from the video is off, a standing foot may float a little. Higher numbers keep the feet cleaner on the floor, but small hops get flattened. After a change, generate the result again; for training, merge and build again.</p>
+  </details>
+  <div class="gf-grid">
+    <div class="gf-box"><span class="gf-ico why">?</span><div><b>Why it exists</b><p>A person's body is measured from a video, so the whole body can sit a few centimetres too high or too low. The robot's feet then float above the floor or sink into it, and training would copy that.</p></div></div>
+    <div class="gf-box"><span class="gf-ico how">&#9881;</span><div><b>How it works</b><p>For every frame it finds the lowest point of both feet. If a foot is within about 2 cm of the floor, the dancer is standing on it, so the whole body is moved up or down until that foot is exactly on the floor.</p><p><b>Jumps:</b> if both feet are clearly off the floor (a hop or jump of more than about 4 cm), the body keeps the height it had, so real airtime stays. Only the body height changes, never a joint angle. It works for every robot whose feet can be found in its model.</p></div></div>
+    <div class="gf-box"><span class="gf-ico off">&#8856;</span><div><b>When to turn it off</b><p>If you want the raw height GMR produced, or your dance has long moves with the body deliberately low or high.</p><p>After a change, press <b>Generate result</b> again on the Report step. The G1 training reference is built from that result, so it follows this setting too. A reference built earlier keeps its old height until you build it again.</p></div></div>
+  </div>
+</details>
+<script>
+let RT_DEF = {{ rdef|tojson }};
+const RT_LIMITS = {{ rlimits|tojson }};
+const RT_PRESETS = {
+  default: {},
+  hands: {hands_weight: 50},
+  chest: {chest_weight: 30, hands_weight: 3}
+};
+function rtPartText(part, pct, def) {
+  const tag = Math.abs(pct - def) < 0.5 ? " (GMR's own choice for this robot)" : '';
+  const diff = Math.abs(Math.round(pct - 100));
+  const noun = part === 'body' ? 'hips and chest' : part;
+  if (diff === 0) return `Right now: the robot copies your ${noun} at their real size${tag}.`;
+  const verb = pct < 100 ? (part === 'body' ? 'makes your hips and chest' : `makes your ${part}`) : (part === 'body' ? 'makes your hips and chest' : `makes your ${part}`);
+  const word = pct < 100 ? (part === 'body' ? 'smaller' : 'shorter') : (part === 'body' ? 'bigger' : 'longer');
+  return `Right now: the robot ${verb} ${diff}% ${word} before copying them${tag}.`;
+}
+function rtInput(el) {
+  const it = el.closest('.rt-item'), pct = parseFloat(el.value), def = Math.round(RT_DEF[it.dataset.key] * 100);
+  el.parentElement.querySelector('output').textContent = pct + '%';
+  it.querySelector('.rt-say').textContent = rtPartText(it.dataset.part, pct, def);
+}
+function rtLevelShow(it, v) {
+  const lv = JSON.parse(it.dataset.levels);
+  it.querySelectorAll('.rt-seg button').forEach(b => b.classList.toggle('on', parseFloat(b.dataset.v) === v));
+  const cur = lv.find(l => l[0] === v); it.querySelector('.rt-say').textContent = cur ? cur[2] : 'A custom value.';
+}
+function rtLevel(btn) { rtLevelShow(btn.closest('.rt-item'), parseFloat(btn.dataset.v)); }
+function rtNearest(lv, v) { return lv.reduce((best, l) => Math.abs(l[0] - v) < Math.abs(best[0] - v) ? l : best)[0]; }
+function rtSet(vals) {
+  document.querySelectorAll('#rtCard .rt-item').forEach(it => {
+    const k = it.dataset.key, v = vals[k] ?? RT_DEF[k];
+    if (it.dataset.kind === 'scale') { const i = it.querySelector('input'); i.value = Math.round(v * 100); rtInput(i); }
+    else rtLevelShow(it, rtNearest(JSON.parse(it.dataset.levels), v));
+  });
+}
+function rtValues() {
+  const vals = {};
+  document.querySelectorAll('#rtCard .rt-item').forEach(it => {
+    const k = it.dataset.key;
+    if (it.dataset.kind === 'scale') vals[k] = parseFloat(it.querySelector('input').value) / 100;
+    else { const on = it.querySelector('.rt-seg button.on'); vals[k] = on ? parseFloat(on.dataset.v) : RT_DEF[k]; }
+  });
+  return vals;
+}
+function rtPreset(name) { rtSet(RT_PRESETS[name] || {}); rtSave(); }
+function rtDefNames() {
+  document.querySelectorAll('#rtCard .rt-item[data-kind=level]').forEach(it => {
+    const lv = JSON.parse(it.dataset.levels); const d = lv.find(l => l[0] === rtNearest(lv, RT_DEF[it.dataset.key]));
+    it.querySelector('.rt-defname').textContent = d ? d[1] : '';
+  });
+  document.querySelectorAll('#rtCard .rt-item[data-kind=scale]').forEach(it => { it.querySelector('.rt-defpct').textContent = Math.round(RT_DEF[it.dataset.key] * 100); });
+}
+// the robot changed: show THAT robot's own GMR defaults and the settings saved for it
+async function rtRefresh() {
+  const card = document.getElementById('rtCard');
+  let d; try { d = await (await fetch(`/projects/${PID}/preview/retarget`)).json(); } catch (e) { return; }
+  if (!d.available) { card.style.display = 'none'; return; }
+  card.style.display = '';
+  RT_DEF = d.defaults;
+  card.querySelectorAll('.rt-item[data-kind=scale] input').forEach(i => { const l = d.limits[i.dataset.key]; i.min = Math.round(l[0] * 100); i.max = Math.round(l[1] * 100); });
+  rtDefNames(); rtSet(d.current);
+  const n = Object.keys(d.current).filter(k => Math.abs(d.current[k] - d.defaults[k]) > 1e-6).length;
+  document.getElementById('rtNote').textContent = n ? n + ' setting' + (n > 1 ? 's' : '') + ' changed from the defaults.' : '';
+}
+async function rtSave() {
+  const vals = rtValues();
+  try { const r = await post('preview', {retarget: vals}); const n = Object.keys(r.retarget || {}).length;
+    document.getElementById('rtNote').textContent = n ? n + ' setting' + (n > 1 ? 's' : '') + ' changed from the defaults.' : 'Using GMR\'s defaults.';
+    const el = document.getElementById('rtSaved'); el.textContent = 'Saved \u2713'; setTimeout(() => el.textContent = '', 1800);
+  } catch (e) { appAlert(e.message); }
+}
+async function gfSet(g) { try { await post('preview', {ground: g}); gfShow(g);
+  const el = document.getElementById('gfSaved'); el.textContent = 'Saved \u2713'; setTimeout(() => el.textContent = '', 1800); } catch (e) { appAlert(e.message); } }
+const GF_REC = [2, 4], GF_PRESETS = {keep: [2, 4], press: [4, 10]};
+function gfPlantShow(v) {
+  document.getElementById('gfLo').value = v[0]; document.getElementById('gfHi').value = v[1];
+  const name = Object.keys(GF_PRESETS).find(k => GF_PRESETS[k][0] === v[0] && GF_PRESETS[k][1] === v[1]);
+  document.querySelectorAll('#gfTune [data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === name));
+  const st = document.getElementById('gfTuneState'); st.textContent = name === 'keep' ? 'recommended' : name === 'press' ? 'older rule' : 'custom'; st.className = 'gf-tune-state' + (name === 'keep' ? '' : ' chg');
+}
+async function gfSendPlant(v) {
+  try { const r = await post('preview', {ground_plant_cm: v}); gfPlantShow(r.ground_plant_cm);
+    const el = document.getElementById('gfSaved'); el.textContent = 'Saved \u2713'; setTimeout(() => el.textContent = '', 1800); } catch (e) { appAlert(e.message); }
+}
+function gfPreset(n) { gfSendPlant(GF_PRESETS[n]); }
+function gfFields() { gfSendPlant([parseFloat(document.getElementById('gfLo').value), parseFloat(document.getElementById('gfHi').value)]); }
+gfPlantShow({{ (pv.ground_plant_cm or [2.0, 4.0])|tojson }});
+function gfShow(g) { document.querySelectorAll('#gfSeg [data-g]').forEach(b => b.classList.toggle('on', b.dataset.g === g)); const e = document.getElementById('gfState'); e.textContent = g === 'on' ? 'On' : 'Off'; e.className = 'gf-state ' + g; document.getElementById('gfTune').classList.toggle('dim', g === 'off'); }
+gfShow({{ (pv.ground or 'on')|tojson }});
+async function rtSmooth(l) { try { await post('preview', {smoothing: l}); document.querySelectorAll('#rtSmooth [data-lvl]').forEach(b => b.classList.toggle('on', b.dataset.lvl === l)); } catch (e) { appAlert(e.message); } }
+document.querySelectorAll('#rtSmooth [data-lvl]').forEach(b => b.classList.toggle('on', b.dataset.lvl === {{ (pv.smoothing or 'normal')|tojson }}));
+const RT_CUR = {{ rcur|tojson }};
+rtSet(RT_CUR);
+rtDefNames();
+</script>
+
+<script>
+const PID = {{ meta.id|tojson }};
+async function post(path, body) {
+  const r = await fetch(`/projects/${PID}/${path}`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  if (!r.ok) { let m = 'Something went wrong.'; try { m = (await r.json()).detail || m; } catch(e) {} throw new Error(m); }
+  return r.json();
+}
+function flash(kind) {
+  const el = $(kind === 'avatar' ? 'avSaved' : 'rbSaved');
+  el.textContent = 'Saved ✓'; clearTimeout(el._t); el._t = setTimeout(() => el.textContent = '', 1800);
+}
+async function choose(card) {
+  if (card.dataset.ready === '0') return;
+  const kind = card.dataset.kind;
+  try { await post('preview', {[kind]: card.dataset.id}); }
+  catch (e) { appAlert(e.message); return; }
+  document.querySelectorAll(`.pv-card[data-kind="${kind}"]`).forEach(c => { c.classList.toggle('sel', c === card); c.setAttribute('aria-checked', c === card); });
+  flash(kind);
+  if (kind === 'robot' && typeof rtRefresh === 'function') rtRefresh();
+}
+function bindCard(c) {
+  c.addEventListener('click', () => choose(c));
+  c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(c); } });
+}
+document.querySelectorAll('.pv-card[data-kind]').forEach(bindCard);
+async function removeChoice(id) { try { await post('preview/remove', {id}); location.reload(); } catch (e) { appAlert(e.message); } }
+function toggleRobotForm() { const f = $('rbForm'); f.style.display = f.style.display === 'none' ? '' : 'none'; if (f.style.display === '') $('rbPath').focus({preventScroll: true}); }
+async function addRobot() {
+  const err = $('rbErr'); err.textContent = '';
+  let r;
+  try { r = await post('preview/robot', {path: $('rbPath').value, name: $('rbName').value}); }
+  catch (e) { err.textContent = e.message; return; }
+  // add the card in place (no page reload), select it, and close the form
+  const esc = (t) => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const el = document.createElement('div');
+  el.className = 'pv-card'; el.dataset.kind = 'robot'; el.dataset.id = r.id; el.dataset.ready = '1';
+  el.setAttribute('role', 'radio'); el.tabIndex = 0; el.setAttribute('aria-checked', 'false');
+  el.innerHTML = `<svg viewBox="0 0 60 80" class="pv-fig" aria-hidden="true"><rect x="23" y="4" width="14" height="12" rx="3"/><rect x="26" y="17" width="8" height="4"/><rect x="15" y="22" width="30" height="26" rx="4"/><rect x="6" y="24" width="7" height="24" rx="3"/><rect x="47" y="24" width="7" height="24" rx="3"/><rect x="19" y="50" width="9" height="26" rx="3"/><rect x="32" y="50" width="9" height="26" rx="3"/></svg>
+    <b>${esc(r.name)}</b><span class="pv-meta">Your URDF &middot; ${r.dof} joints &middot; ${r.links} links</span>
+    <div class="pv-checks" title="${esc(r.path)}"><span class="pv-chk ok"><i>&#10003;</i>URDF downloaded</span><span class="pv-chk no"><i>&#10005;</i>GMR supported</span></div>
+    <button type="button" class="pv-x" title="Remove from this list (the file is not deleted)">&times;</button>`;
+  el.querySelector('.pv-x').addEventListener('click', (ev) => { ev.stopPropagation(); removeChoice(r.id); });
+  $('rbAdd').before(el);
+  bindCard(el);
+  document.querySelectorAll('.pv-card[data-kind="robot"]').forEach(c => { c.classList.toggle('sel', c === el); c.setAttribute('aria-checked', c === el); });
+  flash('robot');
+  if (typeof rtRefresh === 'function') rtRefresh();
+  $('rbPath').value = ''; $('rbName').value = ''; $('rbForm').style.display = 'none';
+}
+async function uploadAvatar(inp) {
+  const f = inp.files[0]; if (!f) return;
+  const err = $('avErr'); err.textContent = '';
+  const fd = new FormData(); fd.append('file', f);
+  const r = await fetch(`/projects/${PID}/preview/avatar`, {method:'POST', body: fd});
+  if (!r.ok) { let m = 'Upload failed.'; try { m = (await r.json()).detail || m; } catch(e) {} err.textContent = m; inp.value = ''; return; }
+  location.reload();
+}
+</script>
+{% endblock %}
+
+{% block footer_action %}
+<form method="post" action="/projects/{{ meta.id }}/rate">
+  <button class="btn" type="submit" {{ 'disabled' if not meta.recordings }}>Rate these recordings &rarr;</button>
+</form>
+{% endblock %}

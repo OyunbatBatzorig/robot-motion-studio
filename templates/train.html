@@ -1,0 +1,405 @@
+{% extends "base.html" %}
+{% macro chart_card(history) %}
+<div class="card tp-card" id="chartCard" {% if not history %}style="display:none"{% endif %}>
+  <h3 class="title" style="font-size:1rem; margin-bottom:2px">Training progress</h3>
+  <p class="lead" style="font-size:.78rem; margin:0 0 14px">How this run has changed, step by step &mdash; not just the latest number.</p>
+  <div class="tp-grid">
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#55e0b5"></i>Episode length</span><b id="lblEpLen" class="tp-val">—</b></div>
+      <div class="tp-tile-hint">Longer = dances further before falling</div>
+      <svg id="svgEpLen" viewBox="0 0 600 90" class="tp-svg"></svg>
+    </div>
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#5b9dfc"></i>Finishes without falling</span><b id="lblTimeOut" class="tp-val">—</b></div>
+      <div class="tp-tile-hint">Share of runs that reach the end of the dance</div>
+      <svg id="svgTimeOut" viewBox="0 0 600 90" class="tp-svg"></svg>
+    </div>
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#f0a35b"></i>Tracking error</span><b id="lblBodyPos" class="tp-val">—</b></div>
+      <div class="tp-tile-hint">Lower = closer to the reference motion</div>
+      <svg id="svgBodyPos" viewBox="0 0 600 90" class="tp-svg"></svg>
+    </div>
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#c792f0"></i>Mean reward</span><b id="lblReward" class="tp-val">—</b></div>
+      <div class="tp-tile-hint">Higher = better, this run's own score</div>
+      <svg id="svgReward" viewBox="0 0 600 90" class="tp-svg"></svg>
+    </div>
+  </div>
+</div>
+{% endmacro %}
+{% block content %}
+<div class="card">
+  <h2 class="title">Train &amp; deploy</h2>
+  <p class="lead">Builds the robot-ready reference from your best recording, runs a quick 5-step check, then trains the real policy. Each step has to pass before the next one starts.</p>
+</div>
+
+{% if meta.status == 'error' %}
+<div class="card">
+  <div class="banner bad">
+    <svg style="width:18px;height:18px;flex:none;color:var(--bad)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16v.01"/></svg>
+    <span>Something went wrong: <code>{{ meta.error }}</code>. Ask your instructor for help, or try again from the report page.</span>
+  </div>
+</div>
+
+{% elif meta.status in ('queued', 'building_reference', 'smoothing', 'editing', 'smoke_testing', 'training', 'previewing', 'mujoco_previewing', 'packaging') %}
+<div class="card" id="progressCard">
+  <div class="row" style="gap:10px"><div class="spinner"></div><b id="statusLabel">
+    {{ {'queued':'Queued — waiting for the GPU…', 'building_reference':'Building the training reference…', 'smoothing':'Smoothing fast movements to robot-safe limits…', 'editing':'Applying your edits…', 'smoke_testing':'Running the quick check…', 'training':'Training…', 'previewing':'Rendering a preview video of the trained policy…', 'mujoco_previewing':'Rendering in MuJoCo…', 'packaging':'Building the real-robot deploy package…'}[meta.status] }}
+  </b></div>
+  {% if meta.status == 'training' and status %}
+  <div class="progress-wrap" style="margin-top:14px">
+    <div class="row between"><span style="color:var(--muted); font-size:.82rem">Iteration <b id="iterNum">{{ status.iteration }}</b> / {{ status.max_iterations }}</span><span id="etaLabel" style="color:var(--muted); font-size:.82rem">{{ status.eta or '' }}</span></div>
+    <div class="bar"><div class="fill" id="iterBar" style="width:{{ (100*status.iteration/status.max_iterations)|round(1) if status.max_iterations else 0 }}%"></div></div>
+    <div class="stat-grid" id="statGrid">
+      <div class="stat"><div class="k">Episode length</div><div class="v">{{ status.episode_length or '—' }}</div></div>
+      <div class="stat"><div class="k">Finishes w/o falling</div><div class="v">{{ (status.time_out*100)|round(1) if status.time_out is not none else '—' }}{{ '%' if status.time_out is not none }}</div></div>
+      <div class="stat"><div class="k">Tracking error</div><div class="v">{{ status.body_pos_error or '—' }}</div></div>
+      <div class="stat"><div class="k">Mean reward</div><div class="v">{{ status.reward if status.reward is not none else '—' }}</div></div>
+    </div>
+  </div>
+  <div class="tr-stoprow">
+    <span>You do not have to wait for the end. You can stop any time and keep what was learned so far.</span>
+    <button type="button" class="btn secondary tr-stop" id="trStopBtn">&#9209; Stop training</button>
+  </div>
+  {% endif %}
+</div>
+{% if meta.status == 'training' %}{{ chart_card(history) }}{% endif %}
+<script>
+{% if meta.status == 'training' %}drawCharts({{ history|tojson }});{% endif %}
+const trStop = document.getElementById('trStopBtn');
+if (trStop) trStop.onclick = async () => {
+  const it = +(document.getElementById('iterNum') || {textContent: 0}).textContent, mx = {{ status.max_iterations if status else 0 }};
+  const pct = mx ? Math.round(it / mx * 100) : 0;
+  const ok = await appModal({title: 'Stop training?', message: `Training is at step ${it.toLocaleString('en-US')} of ${mx.toLocaleString('en-US')} (${pct}%). If you stop now, what has been learned so far is kept: the last saved point can still be checked and used, but it is not as well trained as a full run. This run cannot be continued later from this page; to train more you set up a new run.`,
+    okLabel: 'Stop training', cancelLabel: 'Keep training', danger: true});
+  if (ok !== true) return;
+  trStop.disabled = true; trStop.textContent = 'Stopping\u2026';
+  try { const r = await fetch(window.location.pathname + '/stop', {method: 'POST'}); if (!r.ok) throw new Error((await r.json()).detail || 'Could not stop.'); window.location.reload(); }
+  catch (e) { trStop.disabled = false; trStop.innerHTML = '&#9209; Stop training'; appAlert(e.message, 'Could not stop'); }
+};
+async function poll(){
+  const r = await fetch(window.location.pathname + '/status');
+  const d = await r.json();
+  if (d.status !== '{{ meta.status }}') { window.location.reload(); return; }
+  if (d.training){
+    const t = d.training;
+    const el = document.getElementById('iterNum'); if (el) el.textContent = t.iteration;
+    const bar = document.getElementById('iterBar'); if (bar && t.max_iterations) bar.style.width = (100*t.iteration/t.max_iterations) + '%';
+    const eta = document.getElementById('etaLabel'); if (eta) eta.textContent = t.eta || '';
+    const grid = document.getElementById('statGrid');
+    if (grid) grid.innerHTML =
+      '<div class="stat"><div class="k">Episode length</div><div class="v">'+(t.episode_length ?? '—')+'</div></div>'+
+      '<div class="stat"><div class="k">Finishes w/o falling</div><div class="v">'+(t.time_out!=null ? Math.round(t.time_out*1000)/10+'%' : '—')+'</div></div>'+
+      '<div class="stat"><div class="k">Tracking error</div><div class="v">'+(t.body_pos_error ?? '—')+'</div></div>'+
+      '<div class="stat"><div class="k">Mean reward</div><div class="v">'+(t.reward ?? '—')+'</div></div>';
+    if (d.history) drawCharts(d.history);
+    if (t.failed) { window.location.reload(); return; }
+  }
+  setTimeout(poll, 4000);
+}
+poll();
+</script>
+
+{% elif meta.status == 'reference_ready' %}
+<div class="card">
+  <div class="banner"><svg style="width:18px;height:18px;flex:none;color:var(--accent)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 12l5 5L20 6"/></svg>
+    <span>Training reference built from <b>{{ meta.recordings|selectattr('id','equalto',meta.best_recording)|map(attribute='label')|first }}</b> ({{ recommended.duration }}s) — a 2-second lead-in to the start pose plus a calm ending were added automatically.</span></div>
+</div>
+
+<div class="card">
+  <h3 class="title" style="font-size:1rem; margin-bottom:4px">Smooth fast movements to robot-safe limits</h3>
+  <p class="lead" style="font-size:.82rem; margin-bottom:12px">Checks every frame against this robot's own joint-speed limits and the ~3.5 m/s hand-speed line that's been safest around people in this project — only the moments that are too fast get calmed down, so the rest of the choreography keeps its style.</p>
+  {% if meta.safety_info %}
+    {% if meta.safety_info.changed and meta.safety_info.mode == 'whole' %}
+    <div class="banner" style="margin-bottom:12px"><svg style="width:16px;height:16px;flex:none;color:var(--accent)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l5 5L20 6"/></svg>
+      <span>Applied a light pass over the whole dance — version {{ meta.reference_history|length }} kept as a fallback.</span></div>
+    {% elif meta.safety_info.changed %}
+    <div class="banner" style="margin-bottom:12px"><svg style="width:16px;height:16px;flex:none;color:var(--accent)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l5 5L20 6"/></svg>
+      <span>Smoothed {{ meta.safety_info.frames_flagged }} frame(s) in {{ meta.safety_info.windows }} moment(s), easing gradually in and out of each — version {{ meta.reference_history|length }} kept as a fallback.
+      {% if meta.safety_info.windows_still_over %}{{ meta.safety_info.windows_still_over }} moment(s) are still a bit over even at max smoothing — likely fine, but worth a look in the pose editor.{% endif %}</span></div>
+    {% else %}
+    <div class="banner" style="margin-bottom:12px"><svg style="width:16px;height:16px;flex:none;color:var(--accent)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l5 5L20 6"/></svg>
+      <span>Already within this robot's limits — nothing to smooth.</span></div>
+    {% endif %}
+  {% endif %}
+  <div class="row" style="gap:10px; flex-wrap:wrap">
+    <form method="post" action="/projects/{{ meta.id }}/safety">
+      <input type="hidden" name="mode" value="auto">
+      <button class="btn secondary" type="submit">Fix fast moments only</button>
+    </form>
+    <form method="post" action="/projects/{{ meta.id }}/safety">
+      <input type="hidden" name="mode" value="whole">
+      <button class="btn secondary" type="submit">Smooth the whole dance a little</button>
+    </form>
+    <a class="btn secondary" href="/projects/{{ meta.id }}/editor">Open the pose editor &rarr;</a>
+  </div>
+</div>
+
+{% set DR_ICON = {
+ 'sensor_noise': '<svg viewBox="0 0 64 40"><path d="M2 20 L10 20 L14 8 L20 32 L26 14 L30 24 L36 20 L44 20 L48 6 L54 34 L60 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+ 'gains': '<svg viewBox="0 0 64 40"><circle cx="32" cy="20" r="9" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="32" cy="20" r="3" fill="currentColor"/><path d="M32 4v6M32 30v6M16 20h6M42 20h6M21 9l4 4M39 27l4 4M43 9l-4 4M25 27l-4 4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
+ 'mass': '<svg viewBox="0 0 64 40"><path d="M22 14h20l5 20H17z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><circle cx="32" cy="9" r="4" fill="none" stroke="currentColor" stroke-width="2.4"/><text x="32" y="29" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">kg</text></svg>',
+ 'friction': '<svg viewBox="0 0 64 40"><path d="M4 32h56" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M10 32l3 4M18 32l3 4M26 32l3 4M34 32l3 4M42 32l3 4M50 32l3 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity=".6"/><path d="M22 28c0-8 4-14 10-14s8 4 8 8l6 2c3 1 3 4 0 4z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M6 22h8M4 26h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".7"/></svg>',
+ 'latency': '<svg viewBox="0 0 64 40"><circle cx="30" cy="21" r="14" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M30 12v9l6 4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M50 12h8M52 20h8M50 28h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".6"/></svg>',
+ 'extras': '<svg viewBox="0 0 64 40"><path d="M14 30l12-12" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="30" cy="14" r="6" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M44 6l2 5 5 2-5 2-2 5-2-5-5-2 5-2zM52 24l1.2 3 3 1.2-3 1.2-1.2 3-1.2-3-3-1.2 3-1.2z" fill="currentColor"/></svg>'} %}
+{% set TERRAIN_ICON = {
+ 'flat': '<svg viewBox="0 0 120 44"><path d="M0 34H120" stroke="currentColor" stroke-width="3" fill="none"/><circle cx="60" cy="26" r="5" fill="currentColor" opacity=".35"/></svg>',
+ 'rough': '<svg viewBox="0 0 120 44"><path d="M0 34l8-1 8 1.5 8-2 8 2 8-1.5 8 1.5 8-2 8 2 8-1 8 1.5 8-2 8 1.5 8-1z" stroke="currentColor" stroke-width="3" fill="none" stroke-linejoin="round"/><circle cx="60" cy="25" r="5" fill="currentColor" opacity=".35"/></svg>',
+ 'stone': '<svg viewBox="0 0 120 44"><path d="M0 36h10v-4h12v5h10v-6h12v4h10v-5h12v6h10v-3h12v4h10v-4h12" stroke="currentColor" stroke-width="3" fill="none" stroke-linejoin="round"/><circle cx="60" cy="22" r="5" fill="currentColor" opacity=".35"/></svg>',
+ 'slope_gentle': '<svg viewBox="0 0 120 44"><path d="M0 38L120 30" stroke="currentColor" stroke-width="3" fill="none"/><path d="M0 38H120" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 3" opacity=".5"/><circle cx="62" cy="29" r="5" fill="currentColor" opacity=".35"/></svg>',
+ 'slope_steep': '<svg viewBox="0 0 120 44"><path d="M0 40L120 22" stroke="currentColor" stroke-width="3" fill="none"/><path d="M0 40H120" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 3" opacity=".5"/><circle cx="62" cy="26" r="5" fill="currentColor" opacity=".35"/></svg>',
+ 'slope_extreme': '<svg viewBox="0 0 120 44"><path d="M0 42L120 6" stroke="currentColor" stroke-width="3" fill="none"/><path d="M0 42H120" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 3" opacity=".5"/><circle cx="62" cy="22" r="5" fill="currentColor" opacity=".35"/></svg>'} %}
+
+<form method="post" action="/projects/{{ meta.id }}/setup" id="trForm" class="tr-form">
+
+<div class="tr-reco">
+  <span class="tr-reco-ico">&#128161;</span>
+  <div>
+    <b>Recommendation</b>
+    <span>Your dance is <b>{{ recommended.duration }} s</b> long. We recommend about <b>{{ '{:,}'.format(recommended.rec_k) }}</b> training steps (&asymp; <b id="trRecTime"></b>). Everything below is already set to what we recommend, and you can change any of it.</span>
+  </div>
+</div>
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>a</i><h3>How long should training run?</h3></div>
+  <div class="tr-presets">
+    {% for key, label, val, blurb in [('quick', 'Quick test', recommended.quick_k, 'Only to see whether it works. The robot will not dance well yet.'), ('rec', 'Recommended', recommended.rec_k, 'Sized to your dance. A good balance of time and quality.'), ('thorough', 'Thorough', recommended.thorough_k, 'Twice as long. Better and steadier, takes much longer.')] %}
+    <button type="button" class="tr-preset" data-val="{{ val }}" data-key="{{ key }}">
+      <span class="tr-preset-h"><b>{{ label }}</b>{% if key == 'rec' %}<em>recommended</em>{% endif %}</span>
+      <span class="tr-preset-n">{{ '{:,}'.format(val) }} steps</span>
+      <span class="tr-preset-t" data-steps="{{ val }}"></span>
+      <span class="tr-preset-d">{{ blurb }}</span>
+    </button>
+    {% endfor %}
+  </div>
+  <div class="tr-slider">
+    <div class="tr-slider-top"><span>Or choose your own number of steps</span><output id="trIterOut"></output></div>
+    <div class="tr-track">
+      <input type="range" id="trIter" name="max_iterations" min="1000" max="{{ recommended.slider_max }}" step="1000" value="{{ recommended.rec_k }}">
+      <i class="tr-mark" style="--r:{{ ((recommended.rec_k - 1000) / (recommended.slider_max - 1000))|round(4) }}" title="Recommended"></i>
+    </div>
+    <div class="tr-slider-scale"><span>1,000</span><span class="tr-rec-lab" style="--r:{{ ((recommended.rec_k - 1000) / (recommended.slider_max - 1000))|round(4) }}">recommended</span><span>{{ '{:,}'.format(recommended.slider_max) }}</span></div>
+    <p class="tr-slider-time">&#9201; About <b id="trIterTime"></b> on this computer</p>
+  </div>
+</div>
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>b</i><h3>What should the robot be ready for?</h3></div>
+  <p class="tr-sub">A real robot is never exactly like the simulation. During training we change these things a little, at random, so the robot learns to cope. Each one you turn on makes training a little more realistic and a little slower.</p>
+  <div class="tr-dr">
+    {% for key, label, desc in dr_groups %}
+    <label class="tr-opt {{ 'on' if key in dr_default }}">
+      <input type="checkbox" name="dr_{{ key }}" value="1" {{ 'checked' if key in dr_default }}>
+      <span class="tr-opt-pic">{{ DR_ICON[key]|safe }}</span>
+      <span class="tr-opt-txt"><b>{{ label }}{% if key in dr_default %} <em>recommended</em>{% endif %}</b><span>{{ desc }}</span></span>
+      <span class="tr-opt-tick">&#10003;</span>
+    </label>
+    {% endfor %}
+  </div>
+  <div class="tr-friction" id="trFriction">
+    <b>How slippery should the floor be?</b>
+    <p class="tr-sub">Grip is a number: <b>0</b> is no grip at all, <b>about 1</b> is a rubber sole on a dry floor, <b>2</b> is very grippy. During training every robot gets a random grip <b>inside the range you pick</b>, so a wider range teaches it to cope with more floors. Choose one of the three ready ranges, or <b>set your own</b>.</p>
+    <div class="tr-fr-opts">
+      {% for val, label, blurb, lo, hi, dlo, dhi in [('mixed', 'Mixed', 'Slippery to grippy. Recommended.', 0.2, 2.0, 0.15, 1.6), ('grippy', 'Mostly grippy', 'Rubber mats, carpet. Easier.', 0.6, 2.0, 0.5, 1.8), ('slippery', 'Mostly slippery', 'Polished floor, ice. A hard test.', 0.12, 0.4, 0.1, 0.35)] %}
+      <label class="tr-fr" title="Standing grip {{ lo }} to {{ hi }}; while sliding {{ dlo }} to {{ dhi }}"><input type="radio" name="friction_level" value="{{ val }}" {{ 'checked' if val == 'mixed' }}>
+        <span class="tr-fr-pic tr-fr-{{ val }}"><svg viewBox="0 0 90 30"><path d="M2 24h86" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>{% if val == 'slippery' %}<path d="M10 20c8-3 14-3 22 0s14 3 22 0 14-3 22 0" stroke="currentColor" stroke-width="1.6" fill="none" opacity=".7"/>{% elif val == 'grippy' %}<path d="M8 24l3 3M16 24l3 3M24 24l3 3M32 24l3 3M40 24l3 3M48 24l3 3M56 24l3 3M64 24l3 3M72 24l3 3M80 24l3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>{% else %}<path d="M8 24l3 3M20 24l3 3M32 24l3 3M44 24l3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M52 20c6-2 10-2 16 0s10 2 16 0" stroke="currentColor" stroke-width="1.6" fill="none" opacity=".7"/>{% endif %}<circle cx="45" cy="12" r="5" fill="currentColor" opacity=".3"/></svg></span>
+        <span class="tr-fr-t"><b>{{ label }}</b><em>{{ blurb }}</em>
+          <span class="tr-fr-val">grip <strong>{{ lo }} &ndash; {{ hi }}</strong></span>
+          <span class="tr-fr-bar"><i style="left:{{ (lo / 2 * 100)|round(1) }}%; width:{{ ((hi - lo) / 2 * 100)|round(1) }}%"></i></span>
+          <span class="tr-fr-axis"><span>0</span><span>1</span><span>2</span></span>
+        </span></label>
+      {% endfor %}
+      <label class="tr-fr tr-fr-custom" title="Choose the lowest and highest grip yourself"><input type="radio" name="friction_level" value="custom">
+        <span class="tr-fr-pic"><svg viewBox="0 0 90 30"><path d="M8 10h74M8 22h74" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity=".5"/><circle cx="30" cy="10" r="5" fill="currentColor"/><circle cx="60" cy="22" r="5" fill="currentColor"/></svg></span>
+        <span class="tr-fr-t"><b>Your own range</b><em>Set the lowest and highest grip yourself.</em>
+          <span class="tr-fr-val">grip <strong id="trFrCusVal">0.20 &ndash; 2.00</strong></span>
+          <span class="tr-fr-bar"><i id="trFrCusBar"></i></span>
+          <span class="tr-fr-axis"><span>0</span><span>1</span><span>2</span></span>
+        </span></label>
+    </div>
+    <div class="tr-frcustom" id="trFrCustom" style="display:none">
+      <div class="tr-frc-row"><span>Lowest grip <small>(the slipperiest floor)</small></span><output id="trFrMinOut">0.20</output>
+        <input type="range" id="trFrMin" name="friction_min" min="0.05" max="1.9" step="0.05" value="0.2"></div>
+      <div class="tr-frc-row"><span>Highest grip <small>(the grippiest floor)</small></span><output id="trFrMaxOut">2.00</output>
+        <input type="range" id="trFrMax" name="friction_max" min="0.15" max="2" step="0.05" value="2"></div>
+      <div class="tr-frc-ref"><span><b>0.1</b> ice</span><span><b>0.3</b> wet or polished floor</span><span><b>1</b> rubber sole on a dry floor</span><span><b>2</b> very grippy</span></div>
+      <p class="tr-sub" style="margin:4px 0 0">These examples are only rough. A wider range (for example 0.2 to 2.0) makes a more adaptable robot; a narrow range trains it for one kind of floor.</p>
+    </div>
+  </div>
+</div>
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>c</i><h3>Which floors should it practise on?</h3></div>
+  <p class="tr-sub">Each floor you pick gets an equal share of training. Pick just <b>Flat floor</b> to train fastest; pick more for a robot that copes with uneven ground.</p>
+  <div class="tr-terrain">
+    {% for key, label in terrain_catalog %}
+    <label class="tr-tr {{ 'on' if key in terrain_default }}">
+      <input type="checkbox" name="terrain_keys" value="{{ key }}" {{ 'checked' if key in terrain_default }}>
+      <span class="tr-tr-pic">{{ TERRAIN_ICON[key]|safe }}</span>
+      <span class="tr-tr-t"><b>{{ label.split(' (')[0] }}{% if key in terrain_default %} <em>recommended</em>{% endif %}</b>{% if ' (' in label %}<span>{{ label.split(' (')[1].rstrip(')') }}</span>{% endif %}</span>
+      <span class="tr-opt-tick">&#10003;</span>
+    </label>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="tr-summary">
+  <div class="tr-sum-main">
+    <b>Summary:</b> <span id="trSumSteps"></span> training steps, <span id="trSumDr"></span> of {{ dr_groups|length }} real-world changes, <span id="trSumTr"></span> floor type<span id="trSumTrS"></span>.
+    <br><b>&#9201; About <span id="trSumTime"></span></b> once training starts.
+  </div>
+  <p class="tr-kept" id="trSaved" style="display:none">&#10003; Your earlier choices were put back. <button type="button" id="trReset">Back to the recommended settings</button></p>
+  <p class="tr-kept">Your choices are remembered on this computer. You can leave this page and come back to them.</p>
+  <ul>
+    <li>First we run a <b>quick check (about a minute)</b> to make sure everything works. Training itself starts when you press the next button. If it already passed with the same settings (you may only change the number of steps), it is not run again.</li>
+    <li>The time is an estimate for this computer. Turning options on makes it a little longer.</li>
+    <li>Training runs on this computer in the background, so you can close the page and come back.</li>
+  </ul>
+</div>
+
+</form>
+<script>
+(function () {
+  const SEC = {{ recommended.sec_per_it }}, REC = {{ recommended.rec_k }};
+  const $ = (id) => document.getElementById(id), form = $('trForm');
+  const dur = (n) => { const m = Math.round(n * SEC / 60); if (m < 90) return m + ' min'; const h = Math.floor(m / 60), r = m % 60; return h + ' h' + (r ? ' ' + r + ' min' : ''); };
+  const fmt = (n) => n.toLocaleString('en-US');
+  function refresh() {
+    const v = +$('trIter').value;
+    const out = $('trIterOut'); if (out.textContent !== fmt(v) + ' steps') { out.textContent = fmt(v) + ' steps'; out.classList.remove('pop'); void out.offsetWidth; out.classList.add('pop'); }
+    $('trIterTime').textContent = dur(v);
+    $('trSumSteps').textContent = fmt(v); $('trSumTime').textContent = dur(v);
+    document.querySelectorAll('.tr-preset').forEach(b => b.classList.toggle('on', +b.dataset.val === v));
+    const dr = form.querySelectorAll('.tr-dr input:checked').length, tr = form.querySelectorAll('.tr-terrain input:checked').length;
+    $('trSumDr').textContent = dr; $('trSumTr').textContent = tr; $('trSumTrS').textContent = tr === 1 ? '' : 's';
+    $('trFriction').style.display = form.querySelector('input[name=dr_friction]').checked ? '' : 'none';
+    frRefresh();
+    const range = $('trIter'); range.style.setProperty('--p', ((v - range.min) / (range.max - range.min) * 100) + '%');
+  }
+  // your own grip range: two sliders that cannot cross, with a live bar
+  function frRefresh() {
+    const lo = $('trFrMin'), hi = $('trFrMax');
+    let a = +lo.value, b = +hi.value;
+    if (b < a + 0.1) { if (document.activeElement === lo) { b = Math.min(2, a + 0.1); hi.value = b; } else { a = Math.max(0.05, b - 0.1); lo.value = a; } }
+    a = +lo.value; b = +hi.value;
+    $('trFrMinOut').textContent = a.toFixed(2); $('trFrMaxOut').textContent = b.toFixed(2);       // always two decimals: the width never changes
+    $('trFrCusVal').textContent = a.toFixed(2) + ' \u2013 ' + b.toFixed(2);
+    const bar = $('trFrCusBar'); bar.style.left = (a / 2 * 100) + '%'; bar.style.width = ((b - a) / 2 * 100) + '%';
+    $('trFrCustom').style.display = form.querySelector('input[name=friction_level][value=custom]').checked && form.querySelector('input[name=dr_friction]').checked ? '' : 'none';
+  }
+  $('trRecTime').textContent = dur(REC);
+  document.querySelectorAll('.tr-preset-t').forEach(e => { e.textContent = '≈ ' + dur(+e.dataset.steps); });
+  document.querySelectorAll('.tr-preset').forEach(b => b.onclick = () => { $('trIter').value = b.dataset.val; refresh(); });
+  form.addEventListener('input', refresh);
+  form.addEventListener('change', e => { const o = e.target.closest('.tr-opt, .tr-tr'); if (o) o.classList.toggle('on', e.target.checked); refresh(); });
+  form.addEventListener('submit', e => { if (!form.querySelector('.tr-terrain input:checked')) { e.preventDefault(); appAlert('Pick at least one floor to practise on.', 'Choose a floor'); } });
+  // the choices are remembered: leave for the Report page and come back, and they are still there. A different
+  // training reference (another dance) starts again from the recommendations.
+  const KEY = 'trainDraft:{{ meta.id }}:{{ meta.reference.npz if meta.reference else '' }}';
+  const save = () => {
+    try {
+      const d = { iter: +$('trIter').value, dr: {}, friction: (form.querySelector('input[name=friction_level]:checked') || {}).value, fmin: +$('trFrMin').value, fmax: +$('trFrMax').value,
+                  terrain: [...form.querySelectorAll('input[name=terrain_keys]:checked')].map(i => i.value) };
+      form.querySelectorAll('.tr-dr input[type=checkbox]').forEach(i => { d.dr[i.name] = i.checked; });
+      localStorage.setItem(KEY, JSON.stringify(d));
+    } catch (e) {}
+  };
+  const restore = () => {
+    let d = null; try { d = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+    if (!d) return false;
+    if (d.iter >= +$('trIter').min && d.iter <= +$('trIter').max) $('trIter').value = d.iter;
+    form.querySelectorAll('.tr-dr input[type=checkbox]').forEach(i => { if (i.name in (d.dr || {})) { i.checked = !!d.dr[i.name]; i.closest('.tr-opt').classList.toggle('on', i.checked); } });
+    const fr = form.querySelector('input[name=friction_level][value="' + d.friction + '"]'); if (fr) fr.checked = true;
+    if (d.fmin >= 0.05) $('trFrMin').value = d.fmin; if (d.fmax >= 0.15) $('trFrMax').value = d.fmax;
+    if (Array.isArray(d.terrain) && d.terrain.length) form.querySelectorAll('input[name=terrain_keys]').forEach(i => { i.checked = d.terrain.includes(i.value); i.closest('.tr-tr').classList.toggle('on', i.checked); });
+    return true;
+  };
+  const had = restore();
+  form.addEventListener('input', save); form.addEventListener('change', save);
+  form.addEventListener('submit', () => { try { localStorage.removeItem(KEY); } catch (e) {} });
+  $('trReset').onclick = () => { try { localStorage.removeItem(KEY); } catch (e) {} location.reload(); };
+  $('trSaved').style.display = had ? '' : 'none';
+  refresh();
+})();
+</script>
+
+{% elif meta.status == 'smoke_failed' %}
+<div class="card">
+  <div class="banner bad"><span>The quick check failed — something in the reference or setup needs a look. Log:</span></div>
+  <div class="log-box" style="margin-top:10px">{{ smoke_log_tail }}</div>
+  <div class="row" style="gap:10px; margin-top:14px; flex-wrap:wrap">
+    <form method="post" action="/projects/{{ meta.id }}/smoke"><button class="btn secondary" type="submit">Try the quick check again</button></form>
+    <form method="post" action="/projects/{{ meta.id }}/train/reset"><button class="btn secondary" type="submit">&larr; Change the settings</button></form>
+  </div>
+</div>
+
+{% elif meta.status == 'smoke_passed' %}
+<div class="card">
+  <div class="banner"><svg style="width:18px;height:18px;flex:none;color:var(--accent)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 12l5 5L20 6"/></svg>
+    <span>Quick check passed with these settings — ready to start the real training run.</span></div>
+  {% set tc = meta.train_config %}
+  {% set names = {} %}{% for k, l in terrain_catalog %}{% if names.update({k: l.split(' (')[0]}) %}{% endif %}{% endfor %}
+  <div class="stat-grid" style="margin-top:14px">
+    <div class="stat"><div class="k">Length</div><div class="v" style="font-size:1rem">{{ '{:,}'.format(tc.max_iterations) }} steps</div><div class="k" style="margin-top:2px">&asymp; {{ ((tc.max_iterations * 1.95 / 3600)|round(1)) }} h</div></div>
+    <div class="stat"><div class="k">Real-world changes</div><div class="v" style="font-size:1rem">{{ tc.dr.values()|select|list|length }} of {{ dr_groups|length }}</div></div>
+    <div class="stat"><div class="k">Floor grip</div><div class="v" style="font-size:1rem">{% if tc.friction_level == 'custom' %}Own range {{ tc.friction_min }} &ndash; {{ tc.friction_max }}{% else %}{{ {'mixed': 'Mixed', 'grippy': 'Mostly grippy', 'slippery': 'Mostly slippery'}.get(tc.friction_level, tc.friction_level) }}{% endif %}</div></div>
+    <div class="stat"><div class="k">Floor shapes</div><div class="v" style="font-size:1rem">{{ tc.terrain_keys|length }}</div></div>
+  </div>
+  <p class="lead" style="font-size:.78rem; margin-top:10px">{% for k in tc.terrain_keys %}{{ names.get(k, k) }}{{ ', ' if not loop.last }}{% endfor %}</p>
+  <div class="row" style="gap:10px; margin-top:14px; flex-wrap:wrap">
+    <form method="post" action="/projects/{{ meta.id }}/train/start"><button class="btn" type="submit">Start training &rarr;</button></form>
+    <form method="post" action="/projects/{{ meta.id }}/train/reset"><button class="btn secondary" type="submit">&larr; Change the settings</button></form>
+  </div>
+</div>
+
+{% elif meta.status == 'trained' %}
+{% set end = (meta.training.end if meta.training and meta.training.end else none) %}
+{% set no_ckpt = end and end.reason != 'finished' and end.checkpoint_iter is none %}
+<div class="card">
+  {% if end and end.reason == 'user' %}
+  <div class="banner warn tr-end"><span class="tr-end-ico">&#9209;</span>
+    <span><b>You stopped training</b> at step {{ '{:,}'.format(end.iteration) }} of {{ '{:,}'.format(end.max_iterations) }} ({{ ((end.iteration / end.max_iterations * 100) if end.max_iterations else 0)|round|int }}%).
+    {% if end.checkpoint_iter is not none %}The result saved at step {{ '{:,}'.format(end.checkpoint_iter) }} is kept, so you can still check it below. It is not as well trained as a full run. To train more, set up a new run.
+    {% else %}Nothing had been saved yet, so there is no result to check. Set up a new run to train again.{% endif %}</span></div>
+  {% elif end and end.reason == 'interrupted' %}
+  <div class="banner bad tr-end"><span class="tr-end-ico">&#9888;</span>
+    <span><b>Training stopped by itself</b> at step {{ '{:,}'.format(end.iteration) }} of {{ '{:,}'.format(end.max_iterations) }}, before it was finished. You did not stop it.
+    {% if end.why == 'gpu_memory' %}<br><b>Probable reason:</b> the graphics card ran out of memory. Close other programs that use the graphics card, or train with fewer options, then run again.
+    {% elif end.why == 'killed' %}<br><b>Probable reason:</b> the computer ran out of memory and the system ended the training. Close other programs, then run again.
+    {% elif end.why == 'error' %}<br><b>Probable reason:</b> the training program crashed{% if end.error_line %}: <code>{{ end.error_line }}</code>{% else %}. See the log below.{% endif %}
+    {% else %}<br><b>Probable reason:</b> nothing was written to the log, which usually means the computer lost power, restarted or went to sleep, or the session was closed.{% endif %}
+    {% if end.checkpoint_iter is not none %}<br>The result saved at step {{ '{:,}'.format(end.checkpoint_iter) }} is kept, so you can still check it below. To train more, set up a new run.
+    {% else %}<br>Nothing had been saved yet, so there is no result to check. Set up a new run to train again.{% endif %}</span></div>
+  {% else %}
+  <div class="banner"><svg style="width:18px;height:18px;flex:none;color:var(--accent)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 12l5 5L20 6"/></svg>
+    <span>Training finished. Checkpoints are saved under <code>unitree_rl_lab/logs/rsl_rl/…/{{ meta.training.run_name }}</code>.</span></div>
+  {% endif %}
+  {% if status %}
+  <div class="stat-grid" style="margin-top:14px">
+    <div class="stat"><div class="k">Episode length</div><div class="v">{{ status.episode_length or '—' }}</div></div>
+    <div class="stat"><div class="k">Finishes w/o falling</div><div class="v">{{ (status.time_out*100)|round(1) if status.time_out is not none else '—' }}{{ '%' if status.time_out is not none }}</div></div>
+    <div class="stat"><div class="k">Tracking error</div><div class="v">{{ status.body_pos_error or '—' }}</div></div>
+    <div class="stat"><div class="k">Mean reward</div><div class="v">{{ status.reward if status.reward is not none else '—' }}</div></div>
+  </div>
+  {% endif %}
+  {% if no_ckpt %}
+  <form method="post" action="/projects/{{ meta.id }}/train/reset" style="margin-top:14px"><button class="btn" type="submit">Set up a new training run &rarr;</button></form>
+  {% else %}
+  <p class="lead" style="margin-top:14px">Next: stress-test it, then check it in MuJoCo and download the real-robot deploy package.</p>
+  <div class="row" style="gap:10px; margin-top:10px; flex-wrap:wrap">
+    <a class="btn" href="/projects/{{ meta.id }}/robustness">Run a robustness test &rarr;</a>
+    <a class="btn secondary" href="/projects/{{ meta.id }}/deploy">Go to Deploy</a>
+    {% if end and end.reason != 'finished' %}<form method="post" action="/projects/{{ meta.id }}/train/reset" style="display:inline"><button class="btn secondary" type="submit">Set up a new training run</button></form>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% if not no_ckpt %}
+{{ chart_card(history) }}
+<script>drawCharts({{ history|tojson }});</script>
+{% endif %}
+{% else %}
+<div class="card"><p class="empty">Rate your recordings and pick the best one first — see the <a href="/projects/{{ meta.id }}/report">report</a>.</p></div>
+{% endif %}
+{% endblock %}
+{% block footer_action %}{% if meta.status == 'reference_ready' %}<button class="btn" type="submit" form="trForm">Run the quick check (about a minute) &rarr;</button>{% endif %}{% endblock %}
+{% block footer_back %}<a class="btn secondary" href="/projects/{{ meta.id }}/report">&larr; Back to Report</a>{% endblock %}

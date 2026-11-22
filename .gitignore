@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.claude/
+
+# Per-project user data (uploads, recordings, checkpoints, generated videos/zips) --
+# never meant to be in the public code repo.
+data/

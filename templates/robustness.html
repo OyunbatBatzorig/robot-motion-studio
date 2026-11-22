@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block content %}
+{% set FLOOR_ICON = {
+ 'flat': '<svg viewBox="0 0 90 30"><path d="M2 24h86" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="45" cy="12" r="5" fill="currentColor" opacity=".3"/></svg>',
+ 'flatbox': '<svg viewBox="0 0 90 30"><path d="M2 24h86" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="2 4"/><circle cx="45" cy="12" r="5" fill="currentColor" opacity=".3"/></svg>',
+ 'rough': '<svg viewBox="0 0 90 30"><path d="M2 24l6-1 6 1.5 6-2 6 2 6-1.5 6 1.5 6-2 6 2 6-1 6 1.5 6-2" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linejoin="round"/><circle cx="45" cy="12" r="5" fill="currentColor" opacity=".3"/></svg>',
+ 'stone': '<svg viewBox="0 0 90 30"><path d="M2 26h8v-3h9v4h8v-5h9v3h8v-4h9v5h8v-2h9" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linejoin="round"/><circle cx="45" cy="12" r="5" fill="currentColor" opacity=".3"/></svg>',
+ 'slope': '<svg viewBox="0 0 90 30"><path d="M2 28L88 10" stroke="currentColor" stroke-width="2.4" fill="none"/><path d="M2 28H88" stroke="currentColor" stroke-width="1.2" stroke-dasharray="3 3" opacity=".5"/><circle cx="46" cy="18" r="5" fill="currentColor" opacity=".3"/></svg>'} %}
+<div class="card tr-card">
+  <h2 class="title" style="margin:0">Robustness test</h2>
+  <p class="lead" style="font-size:.85rem; margin:6px 0 0">Stress-test the trained checkpoint with many randomized rollouts (motor strength, weight, floor grip, control delay) &mdash; a success rate across conditions, not just one pass/fail check. Then decide: deploy it, train more, or try again.</p>
+</div>
+
+{% if not meta.training or not ckpt_name %}
+<div class="card"><p class="empty">No trained checkpoint yet. <a href="/projects/{{ meta.id }}/train">Go to Train</a> and finish a run first.</p></div>
+
+{% elif running %}
+{% set floor_total = (r.terrains or [r.terrain])|length %}
+<div class="card" id="rtBusyCard">
+  <div class="row" style="gap:10px"><div class="spinner"></div><b>Running the robustness test&hellip;</b></div>
+  <div class="bar" style="margin-top:14px"><div class="fill" id="rtBar" style="width:0%"></div></div>
+  <p class="lead" style="font-size:.82rem; margin-top:8px"><b id="rtDone">0</b> / {{ r.runs * floor_total }} rollouts done &middot; {{ {'normal': 'Normal', 'harder': 'Harder', 'much_harder': 'Much harder'}.get(r.widen, r.widen) }} difficulty</p>
+  <p class="lead" style="font-size:.82rem; margin-top:2px">Floor <b id="rtFloorN">{{ r.get('current_index', 0) + 1 }}</b> of {{ floor_total }}: <b id="rtFloorName">{{ dict(terrain_catalog).get(r.get('terrains', [r.terrain])[r.get('current_index', 0)], '') }}</b></p>
+  <p class="lead" style="font-size:.78rem; margin-top:4px; color:var(--muted)">This runs on the CPU in the background (not the GPU), so it does not get in the way of a training run elsewhere. You can leave this page and come back &mdash; it updates itself.</p>
+</div>
+<script>
+(function () {
+  const BAR = document.getElementById("rtBar"), DONE = document.getElementById("rtDone"),
+        FLOOR_N = document.getElementById("rtFloorN"), FLOOR_NAME = document.getElementById("rtFloorName"),
+        FLOOR_LABELS = {{ dict(terrain_catalog)|tojson }};
+  (async function poll() {
+    let d; try { d = await (await fetch("/projects/{{ meta.id }}/robustness/status")).json(); } catch (e) { setTimeout(poll, 3000); return; }
+    if (d.state !== "running") { location.reload(); return; }
+    if (DONE) DONE.textContent = d.done;
+    if (BAR) BAR.style.width = (d.total ? 100 * d.done / d.total : 0) + "%";
+    if (FLOOR_N) FLOOR_N.textContent = d.floor_index + 1;
+    if (FLOOR_NAME && d.floor_key) FLOOR_NAME.textContent = FLOOR_LABELS[d.floor_key] || d.floor_key;
+    setTimeout(poll, 3000);
+  })();
+})();
+</script>
+
+{% elif r and r.get('error') %}
+<div class="card">
+  <div class="banner bad"><span>The robustness test failed: <code>{{ r.error }}</code></span></div>
+  <form method="post" action="/projects/{{ meta.id }}/robustness/reset" style="margin-top:12px"><button class="btn secondary" type="submit">Try again</button></form>
+</div>
+
+{% elif r and r.get('done') %}
+<div class="card tr-card">
+  <div class="tr-sec"><i>&#10003;</i><h3>Result</h3></div>
+  <p class="lead" style="font-size:.82rem">{{ r.runs }} randomized rollouts per floor &middot; {{ {'normal': 'Normal', 'harder': 'Harder', 'much_harder': 'Much harder'}.get(r.widen, r.widen) }} difficulty. Checkpoint: <code>{{ ckpt_name }}</code>.</p>
+</div>
+
+{% for terrain in r.terrains %}
+{% set res = (r.results or {}).get(terrain) %}
+<div class="card tr-card">
+  <div class="tr-sec"><i class="tr-sec-floor">{{ FLOOR_ICON.get(terrain, FLOOR_ICON['flat'])|safe }}</i><h3>{{ dict(terrain_catalog).get(terrain, terrain).split(' (')[0] }}</h3></div>
+  {% if not res %}
+  <p class="lead" style="font-size:.82rem">No result for this floor.</p>
+  {% else %}
+  <div class="tp-grid" style="margin-top:4px">
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:{{ '#55e0b5' if res.pct is not none and res.pct >= 80 else '#f0b429' if res.pct is not none and res.pct >= 40 else '#f16a6a' }}"></i>Finished without falling</span><b class="tp-val">{{ res.pct if res.pct is not none else '—' }}{{ '%' if res.pct is not none }}</b></div>
+      <div class="tp-tile-hint">{{ res.ok }} of {{ res.n }} rollouts reached the end of the dance</div>
+    </div>
+    {% if res.fail %}
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#f16a6a"></i>When it fell</span><b class="tp-val">{{ res.fail.median_s }}s median</b></div>
+      <div class="tp-tile-hint">Range {{ res.fail.min_s }}s &ndash; {{ res.fail.max_s }}s into the dance</div>
+    </div>
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#f0a35b"></i>Why it fell</span></div>
+      <div class="tp-tile-hint">{% for cause, n in res.fail.causes %}{{ cause.replace('_', ' ') }} ({{ n }}){{ ', ' if not loop.last }}{% endfor %}</div>
+    </div>
+    {% endif %}
+    {% if res.ok_stats %}
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#5b9dfc"></i>Tracking on the finished runs</span></div>
+      <div class="tp-tile-hint">joint rmse {{ res.ok_stats.joint_rmse }} rad &middot; body position error {{ res.ok_stats.body_err_cm }} cm</div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endfor %}
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>&rarr;</i><h3>What next?</h3></div>
+  <p class="lead" style="font-size:.82rem">The percentage alone does not decide this &mdash; how and when it fell matters too, and it can differ by floor. This is your call.</p>
+  <div class="row" style="gap:10px; flex-wrap:wrap; margin-top:6px">
+    <a class="btn" href="/projects/{{ meta.id }}/deploy">Good enough: go to Deploy &rarr;</a>
+    <form method="post" action="/projects/{{ meta.id }}/train/reset"><button class="btn secondary" type="submit">Train a new run</button></form>
+    <form method="post" action="/projects/{{ meta.id }}/robustness/reset"><button class="btn secondary" type="submit">Run another test</button></form>
+  </div>
+</div>
+
+{% else %}
+<form method="post" action="/projects/{{ meta.id }}/robustness/start" id="rtForm" class="tr-form">
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>a</i><h3>How many rollouts?</h3></div>
+  <p class="lead" style="font-size:.82rem">More rollouts give a steadier percentage, but take longer &mdash; each one plays the whole dance once.</p>
+  <div class="tr-presets">
+    <button type="button" class="tr-preset" data-val="64"><span class="tr-preset-h"><b>Quick</b></span><span class="tr-preset-n">~64 rollouts</span><span class="tr-preset-d">A fast first look.</span></button>
+    <button type="button" class="tr-preset on" data-val="256"><span class="tr-preset-h"><b>Recommended</b><em>recommended</em></span><span class="tr-preset-n">~256 rollouts</span><span class="tr-preset-d">A good balance of time and confidence.</span></button>
+    <button type="button" class="tr-preset" data-val="1024"><span class="tr-preset-h"><b>Thorough</b></span><span class="tr-preset-n">~1024 rollouts</span><span class="tr-preset-d">Steadier percentage, takes much longer.</span></button>
+  </div>
+  <div class="tr-slider">
+    <div class="tr-slider-top"><span>Or choose your own</span><output id="rtRunsOut">256 rollouts</output></div>
+    <div class="tr-track"><input type="range" id="rtRuns" name="runs" min="64" max="1024" step="4" value="256"></div>
+  </div>
+</div>
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>b</i><h3>How hard should the test be?</h3></div>
+  <p class="lead" style="font-size:.82rem">Each rollout gets its own random motor strength, weight, floor grip and control delay &mdash; the same idea training itself used. "Harder" widens that range beyond what training saw.</p>
+  <div class="tr-fr-opts">
+    {% for val, label, blurb, dotcolor in [('normal', 'Normal', 'The same range training used. Start here.', 'var(--accent)'), ('harder', 'Harder', '1.5× wider range. A tougher bar.', 'var(--warn)'), ('much_harder', 'Much harder', '2× wider range. A worst-case check.', 'var(--bad)')] %}
+    <label class="tr-fr"><input type="radio" name="widen" value="{{ val }}" {{ 'checked' if val == 'normal' }}>
+      <span class="tr-fr-pic"><svg viewBox="0 0 90 30"><circle cx="45" cy="15" r="11" fill="none" stroke="{{ dotcolor }}" stroke-width="3"/><circle cx="45" cy="15" r="4" fill="{{ dotcolor }}"/></svg></span>
+      <span class="tr-fr-t"><b>{{ label }}</b><em>{{ blurb }}</em></span></label>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>c</i><h3>Which floor?</h3></div>
+  <p class="lead" style="font-size:.82rem">Pick one or more. The batch runs on each floor in turn, and the results are shown grouped by floor so you can compare them.</p>
+  <div class="tr-terrain">
+    {% for key, label in terrain_catalog %}
+    <label class="tr-tr {{ 'on' if key == 'flat' }}">
+      <input type="checkbox" name="terrain" value="{{ key }}" {{ 'checked' if key == 'flat' }}>
+      <span class="tr-tr-pic">{{ FLOOR_ICON.get(key, FLOOR_ICON['flat'])|safe }}</span>
+      <span class="tr-tr-t"><b>{{ label.split(' (')[0] }}</b>{% if ' (' in label %}<span>{{ label.split(' (')[1].rstrip(')') }}</span>{% endif %}</span>
+      <span class="tr-opt-tick">&#10003;</span>
+    </label>
+    {% endfor %}
+  </div>
+</div>
+</form>
+<script>
+(function () {
+  const form = document.getElementById("rtForm"), runs = document.getElementById("rtRuns"), out = document.getElementById("rtRunsOut");
+  function refresh() {
+    out.textContent = runs.value + " rollouts";
+    document.querySelectorAll(".tr-preset").forEach(b => b.classList.toggle("on", b.dataset.val === runs.value));
+  }
+  document.querySelectorAll(".tr-preset").forEach(b => b.onclick = () => { runs.value = b.dataset.val; refresh(); });
+  runs.addEventListener("input", refresh);
+  refresh();
+  form.querySelectorAll('.tr-terrain input').forEach(i => i.addEventListener('change', () => i.closest('.tr-tr').classList.toggle('on', i.checked)));
+  form.addEventListener('submit', e => { if (!form.querySelector('.tr-terrain input:checked')) { e.preventDefault(); appAlert('Pick at least one floor to test on.', 'Choose a floor'); } });
+})();
+</script>
+{% endif %}
+{% endblock %}
+{% block footer_action %}{% if not meta.training or not ckpt_name %}{% elif not running and not (r and r.get('error')) and not (r and r.get('done')) %}<button class="btn" type="submit" form="rtForm">Run the robustness test &rarr;</button>{% endif %}{% endblock %}
+{% block footer_back %}<a class="btn secondary" href="/projects/{{ meta.id }}/train">&larr; Back to Train</a>{% endblock %}

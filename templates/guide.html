@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2 class="title">Before you film</h2>
+  <p class="lead">A good recording extracts well on the first try. These checks are what the rater actually scores afterward — fixing them on set is faster than fixing them later.</p>
+</div>
+
+<div class="card">
+  <h3 class="title" style="font-size:1rem; margin-bottom:12px">Camera setup</h3>
+  <svg viewBox="0 0 640 300" style="width:100%; height:auto">
+    <defs>
+      <g id="camGlyph">
+        <rect x="-15" y="-10" width="30" height="20" rx="5"/>
+        <circle cy="15" r="9"/><circle cy="15" r="3.4" fill="var(--surface)"/>
+        <rect x="-6" y="-16" width="12" height="6" rx="2"/>
+      </g>
+    </defs>
+    <rect x="140" y="10" width="360" height="230" rx="18" fill="none" stroke="var(--border)" stroke-width="2" stroke-dasharray="6 6"/>
+    <text x="320" y="-4" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13" fill="var(--muted)" transform="translate(0,14)">capture area</text>
+    <path d="M320,224 L276,144 L364,144 Z" fill="var(--accent)" opacity=".1"/>
+    <path d="M320,224 L276,144 M320,224 L364,144" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="4 5" opacity=".6"/>
+    <g transform="translate(320,100)">
+      <circle r="28" fill="none" stroke="var(--accent)" stroke-width="2" opacity=".5"/>
+      <circle cy="-8" r="8" fill="var(--accent)"/>
+      <path d="M0,0 L0,24 M-13,13 L0,0 L13,13 M-11,45 L0,24 L11,45" fill="none" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <text x="320" y="144" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="var(--muted)">dancer</text>
+    <rect x="294" y="175" width="52" height="18" rx="9" fill="var(--surface)" opacity=".92"/>
+    <text x="320" y="188" text-anchor="middle" font-family="Inter, sans-serif" font-weight="600" font-size="11" fill="var(--accent)">~3 m</text>
+    <use href="#camGlyph" transform="translate(320,236) rotate(180)" fill="var(--accent)"/>
+    <text x="320" y="266" text-anchor="middle" font-family="Inter, sans-serif" font-weight="600" font-size="12" fill="var(--accent)">Camera A · main (front, tripod)</text>
+    <g id="camBGroup" style="display:none">
+      <path d="M524,100 L396,56 L396,144 Z" fill="var(--accent-2)" opacity=".1"/>
+      <path d="M524,100 L396,56 M524,100 L396,144" stroke="var(--accent-2)" stroke-width="1.5" stroke-dasharray="4 5" opacity=".6"/>
+      <use href="#camGlyph" transform="translate(542,100) rotate(90)" fill="var(--accent-2)"/>
+      <text x="542" y="136" text-anchor="middle" font-family="Inter, sans-serif" font-weight="600" font-size="12" fill="var(--accent-2)">Camera B</text>
+      <text x="542" y="150" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" fill="var(--muted)">side (optional)</text>
+    </g>
+  </svg>
+  <p class="lead" style="font-size:.82rem; margin-bottom:14px">Top-down, not to scale. Click a card to preview it above.</p>
+  <div class="guide-grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+    <div class="guide-card cam-choice cam-active" id="card1cam" onclick="setCamCount(1)" role="button" tabindex="0" style="cursor:pointer">
+      <h3><span class="pill ok" id="pill1cam" style="font-size:.68rem">1 camera</span></h3>
+      <ul>
+        <li>Camera A only — front, on a tripod, roughly 3 m from the dancer.</li>
+        <li>This is the only view the model actually trains on.</li>
+        <li>Enough to get started — most recordings only need this one.</li>
+      </ul>
+    </div>
+    <div class="guide-card cam-choice" id="card2cam" onclick="setCamCount(2)" role="button" tabindex="0" style="cursor:pointer">
+      <h3>
+        <span class="pill muted" id="pill2cam" style="font-size:.68rem">2 cameras</span>
+        <span style="color:var(--muted); font-weight:500; font-size:.78rem">(optional)</span>
+        <span class="info-icon" onclick="event.stopPropagation(); toggleCamInfo()" title="When does a 2nd camera actually help? Click for research" role="button" tabindex="0">i</span>
+      </h3>
+      <ul>
+        <li>Add Camera B from the side.</li>
+        <li>Only used to catch depth/occlusion errors Camera A can't see on its own.</li>
+        <li>The two views are never fused into one — B doesn't replace A, it just double-checks it.</li>
+      </ul>
+      <div id="camInfoBox" class="cam-info-box" style="display:none" onclick="event.stopPropagation()">
+        <p>More cameras only help once they're <strong>calibrated and fused (triangulated)</strong> into one 3D reconstruction — an extra unfused video just lets a person eyeball a frame, it doesn't add 3D accuracy by itself.</p>
+        <ul>
+          <li>For a clean, solo, front-facing take, 1 camera is already close to best-in-class accuracy <sup>[1]</sup> (~36mm error, monocular).</li>
+          <li>Fused multi-view does measurably reduce error, view by view <sup>[2]</sup> (59.3mm&rarr;37.8mm, 1&rarr;4 views).</li>
+          <li>The gain is biggest for occlusion-heavy motion — crossing limbs, group dance — where one view alone loses track <sup>[3]</sup> (91.5%&rarr;98.2% accuracy, 2&rarr;5 views).</li>
+        </ul>
+        <p>So: start with 1 camera. If your choreography genuinely crosses limbs or involves more than one person, read the papers below — that's the case multi-camera fusion is actually built for.</p>
+        <ol class="cam-refs">
+          <li id="ref1"><a href="https://arxiv.org/abs/2312.07531" target="_blank" rel="noopener">WHAM — Reconstructing World-grounded Humans with Accurate 3D Motion, CVPR 2024</a></li>
+          <li id="ref2"><a href="https://arxiv.org/abs/2210.01886" target="_blank" rel="noopener">Multi-view Human Body Mesh Translator, arXiv 2022</a></li>
+          <li id="ref3"><a href="https://arxiv.org/html/2502.02936v1" target="_blank" rel="noopener">BUMocap-X — Every Angle Is Worth A Second Glance, arXiv 2025</a></li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+function setCamCount(n) {
+  document.getElementById('camBGroup').style.display = n === 2 ? '' : 'none';
+  document.getElementById('pill1cam').className = 'pill ' + (n === 1 ? 'ok' : 'muted');
+  document.getElementById('pill2cam').className = 'pill ' + (n === 2 ? 'ok' : 'muted');
+  document.getElementById('card1cam').classList.toggle('cam-active', n === 1);
+  document.getElementById('card2cam').classList.toggle('cam-active', n === 2);
+}
+function toggleCamInfo() {
+  const box = document.getElementById('camInfoBox');
+  box.style.display = box.style.display === 'none' ? '' : 'none';
+}
+</script>
+
+<div class="card">
+  <h3 class="title" style="font-size:1rem; margin-bottom:12px">Checklist</h3>
+  <div class="guide-grid" style="grid-template-columns:repeat(2,1fr); gap:18px">
+    <div class="guide-card">
+      <h3><span class="gi-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17V8a2 2 0 012-2h3l1.5-2h3L15 6h3a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2z"/><circle cx="12" cy="12.5" r="3.3"/></svg></span>Camera &amp; stability</h3>
+      <ul>
+        <li>Tripod, not handheld.</li>
+        <li>No zoom or pan mid-recording.</li>
+        <li>1080p or higher, 30 fps.</li>
+      </ul>
+    </div>
+    <div class="guide-card">
+      <h3><span class="gi-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="2.4"/><path d="M4.5 17.5l5-4.5 3 2.5 3-4 4 5"/></svg></span>Framing &amp; occlusion</h3>
+      <ul>
+        <li>Head to feet in frame, with margin.</li>
+        <li>One person in shot.</li>
+        <li>Avoid hiding a limb behind the torso for long.</li>
+      </ul>
+    </div>
+    <div class="guide-card">
+      <h3><span class="gi-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M4.6 4.6l1.7 1.7M17.7 17.7l1.7 1.7M2.5 12h2.4M19.1 12h2.4"/></svg></span>Lighting &amp; contrast</h3>
+      <ul>
+        <li>Even, direct light — not backlit.</li>
+        <li>Clothes that don't match the background.</li>
+        <li>Avoid loose, baggy clothing.</li>
+      </ul>
+    </div>
+    <div class="guide-card">
+      <h3><span class="gi-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="4" width="3" height="16" rx="1"/><rect x="16" y="4" width="3" height="16" rx="1"/></svg></span>Start &amp; end pose</h3>
+      <ul>
+        <li>Stand still ~1 second before moving.</li>
+        <li>End standing still too.</li>
+        <li>Lets the app auto-trim and anchor the ground.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div class="row" style="justify-content:flex-end">
+  <a class="btn" href="/projects">I've recorded my dance — upload it &rarr;</a>
+</div>
+{% endblock %}

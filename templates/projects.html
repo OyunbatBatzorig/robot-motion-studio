@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2 class="title">Start a dance</h2>
+  <p class="lead" style="margin-bottom:14px">Give it a name — you'll upload one or more recordings of the same dance next, so they can be rated against each other.</p>
+  <form method="post" action="/projects" class="row">
+    <input type="text" name="name" placeholder="e.g. Schuhplattler" required style="flex:1; min-width:200px">
+    <button class="btn" type="submit">Create</button>
+  </form>
+</div>
+
+<div class="card">
+  <h3 class="title" style="font-size:1rem; margin-bottom:10px">Your dances</h3>
+  {% if projects %}
+  <div class="take-list">
+    {% for p in projects %}
+    {% set ok_statuses = ['trained','reference_ready','smoke_passed','rated'] %}
+    {% set warn_statuses = ['training','rating','building_reference','smoke_testing','queued'] %}
+    {% set bad_statuses = ['error','smoke_failed'] %}
+    <a class="take-row" href="/projects/{{ p.id }}/upload" style="text-decoration:none">
+      <div class="ficon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 9.5l5-3v11l-5-3z"/></svg></div>
+      <div class="meta">
+        <div class="n">{{ p.name }}</div>
+        <div class="m">{{ p.recordings|length }} recording(s){% if p.duration_label %} · {{ p.duration_label }}{% endif %}{% if p.date_label %} · {{ p.date_label }}{% endif %}</div>
+      </div>
+      <span class="pill {{ 'ok' if p.status in ok_statuses else ('warn' if p.status in warn_statuses else ('bad' if p.status in bad_statuses else ('info' if p.status == 'uploaded' else 'muted'))) }}">{{ p.status }}</span>
+      <span class="row-actions">
+        <button type="button" class="icon-btn" title="Rename" onclick="event.preventDefault(); event.stopPropagation(); renameProject('{{ p.id }}', {{ p.name|tojson|forceescape }})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4 12.5-12.5z"/></svg></button>
+        <button type="button" class="icon-btn" title="Delete" onclick="event.preventDefault(); event.stopPropagation(); deleteProject('{{ p.id }}', {{ p.name|tojson|forceescape }})"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+      </span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">No dances yet — create one above.</p>
+  {% endif %}
+</div>
+{% endblock %}

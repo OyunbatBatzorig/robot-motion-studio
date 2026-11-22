@@ -1,0 +1,362 @@
+{% extends "base.html" %}
+{% macro chart_card(history) %}
+<div class="card tp-card" id="chartCard" {% if not history %}style="display:none"{% endif %}>
+  <h3 class="title" style="font-size:1rem; margin-bottom:2px">Training progress</h3>
+  <p class="lead" style="font-size:.78rem; margin:0 0 14px">How this run has changed, step by step &mdash; not just the latest number.</p>
+  <div class="tp-grid">
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#55e0b5"></i>Episode length</span><b id="lblEpLen" class="tp-val">—</b></div>
+      <div class="tp-tile-hint">Longer = dances further before falling</div>
+      <svg id="svgEpLen" viewBox="0 0 600 90" class="tp-svg"></svg>
+    </div>
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#5b9dfc"></i>Finishes without falling</span><b id="lblTimeOut" class="tp-val">—</b></div>
+      <div class="tp-tile-hint">Share of runs that reach the end of the dance</div>
+      <svg id="svgTimeOut" viewBox="0 0 600 90" class="tp-svg"></svg>
+    </div>
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#f0a35b"></i>Tracking error</span><b id="lblBodyPos" class="tp-val">—</b></div>
+      <div class="tp-tile-hint">Lower = closer to the reference motion</div>
+      <svg id="svgBodyPos" viewBox="0 0 600 90" class="tp-svg"></svg>
+    </div>
+    <div class="tp-tile">
+      <div class="tp-tile-top"><span class="tp-tile-label"><i class="tp-dot" style="background:#c792f0"></i>Mean reward</span><b id="lblReward" class="tp-val">—</b></div>
+      <div class="tp-tile-hint">Higher = better, this run's own score</div>
+      <svg id="svgReward" viewBox="0 0 600 90" class="tp-svg"></svg>
+    </div>
+  </div>
+</div>
+{% endmacro %}
+{% block content %}
+<div class="card tr-card">
+  <h2 class="title" style="margin:0">Deploy to the real robot</h2>
+  <p class="lead" style="font-size:.85rem; margin:6px 0 0">Check the trained policy is safe in simulation, download what the robot needs, then copy it onto the G1's own onboard computer.</p>
+</div>
+
+{% if not meta.training %}
+<div class="card"><p class="empty">No training run yet. <a href="/projects/{{ meta.id }}/train">Go to Train</a> and finish a run first.</p></div>
+{% elif busy %}
+<div class="card" id="dpBusyCard">
+  <div class="row" style="gap:10px"><div class="spinner"></div><b id="dpBusyLabel">Training is still running.</b></div>
+  {% if meta.status == 'training' and status %}
+  <p class="lead" style="font-size:.82rem; margin-top:8px">Iteration <b id="dpIter">{{ status.iteration }}</b> / {{ status.max_iterations }}{% if status.eta %} &middot; <span id="dpEta">{{ status.eta }}</span> left{% endif %}.</p>
+  {% endif %}
+  <p class="lead" style="font-size:.82rem; margin-top:4px">This page updates itself — no need to refresh. See <a href="/projects/{{ meta.id }}/train">Train</a> for the full progress chart, or to stop it.</p>
+</div>
+<script>
+(function () {
+  const BUSY = ["training", "queued", "building_reference", "smoothing", "editing", "smoke_testing"];
+  (async function poll() {
+    let d; try { d = await (await fetch("/projects/{{ meta.id }}/train/status")).json(); } catch (e) { setTimeout(poll, 4000); return; }
+    if (!BUSY.includes(d.status)) { location.reload(); return; }
+    if (d.training) {
+      const it = document.getElementById("dpIter"); if (it) it.textContent = d.training.iteration;
+      const eta = document.getElementById("dpEta"); if (eta && d.training.eta) eta.textContent = d.training.eta;
+    }
+    setTimeout(poll, 4000);
+  })();
+})();
+</script>
+{% elif not ckpt_name %}
+<div class="card">
+  <div class="banner warn"><span>No saved checkpoint yet, so there is nothing to deploy.</span></div>
+  <p class="lead" style="font-size:.82rem; margin-top:8px">The last run ended before it saved a result. <a href="/projects/{{ meta.id }}/train">Set up a new training run</a>.</p>
+</div>
+{% else %}
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>&#10003;</i><h3>Training result</h3></div>
+  <p class="lead" style="font-size:.82rem">How this checkpoint got here, step by step — not just the final number. Not checked yet? <a href="/projects/{{ meta.id }}/robustness">Run a robustness test</a> first, or <a href="/projects/{{ meta.id }}/train">open Train</a> to stop it, change the settings or start a new run.</p>
+  {% if status %}
+  <div class="stat-grid" style="margin-top:4px">
+    <div class="stat"><div class="k">Episode length</div><div class="v">{{ status.episode_length or '—' }}</div></div>
+    <div class="stat"><div class="k">Finishes w/o falling</div><div class="v">{{ (status.time_out*100)|round(1) if status.time_out is not none else '—' }}{{ '%' if status.time_out is not none }}</div></div>
+    <div class="stat"><div class="k">Tracking error</div><div class="v">{{ status.body_pos_error or '—' }}</div></div>
+    <div class="stat"><div class="k">Mean reward</div><div class="v">{{ status.reward if status.reward is not none else '—' }}</div></div>
+  </div>
+  {% endif %}
+</div>
+{{ chart_card(history) }}
+<script>drawCharts({{ history|tojson }});</script>
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>1</i><h3>Check it in MuJoCo</h3></div>
+  <p class="lead" style="font-size:.82rem">Renders in MuJoCo instead of the full simulator — starts in seconds, and this <b>is</b> the project's real sim2sim check: the joint-tracking error below is the same number that decides whether a policy is safe to try on the real robot.</p>
+  {% if meta.status == 'mujoco_previewing' %}
+  <div class="row" style="gap:10px; margin:4px 0"><div class="spinner"></div><b>Rendering in MuJoCo&hellip;</b></div>
+  <p class="lead" style="font-size:.78rem; color:var(--muted)">Usually a few seconds to a couple of minutes depending on the angle/quality picked. This updates itself &mdash; no need to refresh.</p>
+  <script>
+  (function () {
+    (async function poll() {
+      let d; try { d = await (await fetch("/projects/{{ meta.id }}/train/status")).json(); } catch (e) { setTimeout(poll, 3000); return; }
+      if (d.status !== "mujoco_previewing") { location.reload(); return; }
+      setTimeout(poll, 3000);
+    })();
+  })();
+  </script>
+  {% else %}
+  <form method="post" action="/projects/{{ meta.id }}/mujoco_preview">
+    <div class="cam-panel">
+      <div class="cam-field"><label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg>Angle around the robot (°, 0=front)</label>
+        <input class="num-field" type="number" name="azimuth" value="{{ meta.mujoco_preview.azimuth if meta.mujoco_preview else 45 }}" step="5"></div>
+      <div class="cam-field"><label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20L20 4M20 4h-6M20 4v6"/></svg>Height (°, negative=looking down)</label>
+        <input class="num-field" type="number" name="elevation" value="{{ meta.mujoco_preview.elevation if meta.mujoco_preview else -15 }}" step="5"></div>
+      <div class="cam-field"><label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h6M15 12h6M9 12l-2-2M9 12l-2 2M15 12l2-2M15 12l2 2"/></svg>Distance (m)</label>
+        <input class="num-field" type="number" name="distance" value="{{ meta.mujoco_preview.distance if meta.mujoco_preview else 3.0 }}" step="0.5" min="1"></div>
+    </div>
+    <p class="lead" style="font-size:.78rem; color:var(--muted); margin-bottom:8px">Both buttons render a brand-new MuJoCo video of this checkpoint from the angle above &mdash; neither one just replays something already made. Quick render first to line up the angle, then the full-quality one once it looks right.</p>
+    <div class="row" style="gap:10px">
+      <button class="btn secondary" type="submit" name="quality" value="preview">&#9889; Quick render (low-res, fast)</button>
+      <button class="btn" type="submit" name="quality" value="full">Full-quality render (slower) &rarr;</button>
+    </div>
+  </form>
+  {% endif %}
+  {% if meta.mujoco_preview and meta.mujoco_preview.video_ok %}
+  <div style="margin-top:14px">
+    <div class="row" style="gap:10px; align-items:center; margin-bottom:6px; flex-wrap:wrap">
+      <span class="pill {{ 'muted' if meta.mujoco_preview.quality == 'preview' else '' }}">{{ 'Quick render — low-res' if meta.mujoco_preview.quality == 'preview' else 'Full-quality render' }}</span>
+      <span class="pill {{ '' if meta.mujoco_preview.ok else 'warn' }}">{{ 'Finished the dance' if meta.mujoco_preview.ok else 'Fell before the end' }}</span>
+      {% if meta.mujoco_preview.skeleton_ok %}<div class="seg" id="mjViewSeg" style="margin-left:auto"><button type="button" data-v="video" class="on">Video</button><button type="button" data-v="3d">Interactive 3D</button></div>{% endif %}
+    </div>
+    <div id="mjVideoBox" class="ed2-viewport" style="max-width:480px; height:360px; cursor:default">
+      <video id="mjVideo" controls style="width:100%; height:100%; display:block; object-fit:contain; background:#06100d" src="/projects/{{ meta.id }}/mujoco_preview.mp4?t={{ meta.mujoco_preview.started }}"></video>
+    </div>
+    {% if meta.mujoco_preview.skeleton_ok %}
+    <div id="mjViewport" class="ed2-viewport" style="display:none; max-width:480px; height:360px; margin-top:14px"></div>
+    <div id="mj3dCtl" style="display:none; max-width:480px; margin-top:10px">
+      <div class="ed2-transport"><button class="btn secondary" type="button" id="mjPlayBtn" title="Play / pause">&#9654;</button>
+        <input type="range" id="mjScrub" min="0" max="0" value="0"><span id="mjFrameLabel">frame 0 / 0</span></div>
+      <div class="ed2-view" style="margin-top:8px"><div class="seg" id="mjBodySeg"><button type="button" data-v="body" class="on">Robot body</button><button type="button" data-v="skeleton">Skeleton</button></div>
+        <label class="ed2-chk"><input type="checkbox" id="mjComChk" checked> Centre of mass on the floor</label></div>
+      <p class="ed2-hint" style="margin-top:8px">Drag to turn the camera, scroll to zoom — this is the exact run above, just drawn live instead of as a video.</p>
+    </div>
+    {% endif %}
+    <div class="stat-grid" style="margin-top:12px">
+      <div class="stat"><div class="k">Sim2sim check</div><div class="v" style="font-size:1rem">{{ '✓ finished' if meta.mujoco_preview.ok else '✗ fell' }}</div></div>
+      <div class="stat"><div class="k">Joint tracking error</div><div class="v">{{ meta.mujoco_preview.joint_rmse }} rad</div></div>
+      <div class="stat"><div class="k">Body position error</div><div class="v">{{ meta.mujoco_preview.body_err_cm }} cm</div></div>
+    </div>
+    {% if not meta.mujoco_preview.ok %}<p class="lead" style="font-size:.8rem; margin-top:10px; color:var(--warn)">It fell in MuJoCo, so it is not ready for the real robot yet. Train longer, or with more of the real-world changes turned on, then check again.</p>{% endif %}
+    {% if meta.mujoco_preview.video_ok and not meta.mujoco_preview.skeleton_ok %}<p class="lead" style="font-size:.78rem; margin-top:8px; color:var(--muted)">This check was made before the interactive 3D view existed. Run it again to get that option too.</p>{% endif %}
+  </div>
+  {% endif %}
+  <details style="margin-top:14px">
+    <summary style="cursor:pointer; font-size:.82rem; color:var(--muted)">Add music (optional)?</summary>
+    <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border)">
+      <p class="lead" style="font-size:.8rem; margin-bottom:10px">Upload the music this dance goes with — it gets laid under the next MuJoCo video you generate, so you can watch and listen together and nudge the offset until the beat lines up. The policy itself never sees or trains on audio; this is for preview only.</p>
+      {% if meta.music %}
+      <p class="lead" style="font-size:.8rem; margin-bottom:8px">Current: <b>{{ meta.music.filename }}</b>, starts {{ meta.music.offset_s }}s into the video.</p>
+      {% endif %}
+      <form method="post" action="/projects/{{ meta.id }}/music" enctype="multipart/form-data" class="row" style="gap:10px; flex-wrap:wrap; align-items:flex-end">
+        <div>
+          <label style="font-size:.78rem; color:var(--muted)">Audio file</label><br>
+          <input type="file" name="file" accept="audio/*" required style="margin-top:4px">
+        </div>
+        <div>
+          <label style="font-size:.78rem; color:var(--muted)">Start music at (s into the video)</label><br>
+          <input class="num-field" type="number" name="offset_s" value="{{ meta.music.offset_s if meta.music else 0 }}" step="0.5" min="0" style="margin-top:4px">
+        </div>
+        <button class="btn secondary" type="submit">Save music</button>
+      </form>
+    </div>
+  </details>
+</div>
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>2</i><h3>Download the deploy package</h3></div>
+  <p class="lead" style="font-size:.82rem">Packages <code>policy.onnx</code>, a cleaned <code>deploy.yaml</code>, and the dance as a 50&nbsp;Hz CSV in the real robot's joint order — everything needed to run on the G1's own onboard computer, no laptop cable required once it's copied over. Checkpoint: <code>{{ ckpt_name }}</code>.</p>
+  {% if meta.deploy_package %}
+  <div class="banner" style="margin:10px 0 12px"><svg style="width:16px;height:16px;flex:none;color:var(--accent)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l5 5L20 6"/></svg>
+    <span>Package ready — includes a controller entry: <b>LT(2s) + {{ meta.deploy_package.fsm_combo }}</b> (FSM id {{ meta.deploy_package.fsm_id }}, <code>{{ meta.deploy_package.fsm_name }}</code>). Full details in <code>config_snippet.yaml</code> inside the zip.</span></div>
+  <div class="row" style="gap:10px; flex-wrap:wrap">
+    <a class="btn" href="/projects/{{ meta.id }}/deploy_package.zip">Download deploy_package.zip &darr;</a>
+    <form method="post" action="/projects/{{ meta.id }}/deploy_package"><button class="btn secondary" type="submit">Rebuild &rarr;</button></form>
+  </div>
+  {% else %}
+  <form method="post" action="/projects/{{ meta.id }}/deploy_package">
+    <button class="btn" type="submit">Build deploy package &rarr;</button>
+  </form>
+  {% endif %}
+</div>
+
+<div class="card tr-card">
+  <div class="tr-sec"><i>3</i><h3>Put it on the robot</h3></div>
+  <p class="lead" style="font-size:.82rem">Done once per robot's onboard computer, not once per dance.</p>
+  <ol class="dp-steps">
+    <li><span class="dp-n">1</span><div><b>Build the controller once</b><p>On the robot's own computer: <code>cd deploy/robots/g1_29dof &amp;&amp; mkdir build &amp;&amp; cd build &amp;&amp; cmake .. &amp;&amp; make</code> (needs <code>unitree_sdk2</code> installed there first). Skip this if it's already been built for an earlier dance.</p></div></li>
+    <li><span class="dp-n">2</span><div><b>Copy the package over</b><p>Unzip <code>deploy_package.zip</code> and copy its <code>exported/</code> and <code>params/</code> folders into that computer's <code>config/policy/mimic/&lt;this dance&gt;/</code>.</p></div></li>
+    <li><span class="dp-n">3</span><div><b>Add the controller entry</b><p>Paste <code>config_snippet.yaml</code> (inside the zip) into that computer's <code>config/config.yaml</code> — it already has a free FSM id and controller button combo filled in{% if meta.deploy_package %}: <b>LT(2s) + {{ meta.deploy_package.fsm_combo }}</b>{% endif %}. Double-check nothing else on that robot already uses the same combo.</p></div></li>
+    <li><span class="dp-n">4</span><div><b>Run it</b><p>Start <code>./g1_ctrl</code> on the robot's own computer (its <code>eth0</code> is the robot's internal motor network, not a cable to your laptop — that's what makes it tether-free), then trigger the dance with the button combo above.</p></div></li>
+  </ol>
+  <div class="banner warn" style="margin-top:4px"><span>Always check the MuJoCo result in step 1 first, and stand clear with a kill switch ready the first time a new dance runs on real hardware.</span></div>
+</div>
+
+{% endif %}
+{% if meta.mujoco_preview and meta.mujoco_preview.video_ok and meta.mujoco_preview.skeleton_ok %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  // Interactive 3D replay of the MuJoCo check: the same viewer the pose editor uses, minus the editing tools
+  // (no dragging, no IK, read-only). Loads lazily, only once "Interactive 3D" is picked, so the video stays the default.
+  const pid = "{{ meta.id }}";
+  let DATA = null, scene, camera, renderer, group, curFrame = 0, playing = false, lastT = 0, started = false;
+  function toThree(p) { return new THREE.Vector3(p[0], p[2], -p[1]); } // robot Z-up -> three.js Y-up
+
+  function initScene() {
+    const el = document.getElementById("mjViewport");
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(45, el.clientWidth / el.clientHeight, 0.05, 50);
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(el.clientWidth, el.clientHeight);
+    el.appendChild(renderer.domElement);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+    const dl = new THREE.DirectionalLight(0xffffff, 0.6); dl.position.set(2, 4, 3); scene.add(dl);
+    scene.add(new THREE.GridHelper(3, 12, 0x2a3530, 0x1a2420));
+    group = new THREE.Group(); scene.add(group);
+
+    let rotX = 0.18, rotY = 0.55, dist = 2.6, target = new THREE.Vector3(0, 0.75, 0);
+    function applyCam() {
+      camera.position.set(target.x + dist * Math.sin(rotY) * Math.cos(rotX), target.y + dist * Math.sin(rotX),
+        target.z + dist * Math.cos(rotY) * Math.cos(rotX));
+      camera.lookAt(target);
+    }
+    applyCam();
+    let orbiting = false, lastX = 0, lastY = 0;
+    el.addEventListener("pointerdown", e => { orbiting = true; lastX = e.clientX; lastY = e.clientY; el.style.cursor = "grabbing"; });
+    window.addEventListener("pointermove", e => {
+      if (!orbiting) return;
+      rotY -= (e.clientX - lastX) * 0.008; rotX = Math.max(-1.3, Math.min(1.3, rotX + (e.clientY - lastY) * 0.008));
+      lastX = e.clientX; lastY = e.clientY; applyCam();
+    });
+    window.addEventListener("pointerup", () => { orbiting = false; el.style.cursor = "grab"; });
+    el.addEventListener("wheel", e => { e.preventDefault(); dist = Math.max(0.8, Math.min(8, dist + e.deltaY * 0.0015)); applyCam(); }, { passive: false });
+    el.style.cursor = "grab";
+
+    (function loop(t) {
+      requestAnimationFrame(loop);
+      if (playing && DATA) { if (t - lastT > 1000 / DATA.fps) { lastT = t; curFrame = (curFrame + 1) % DATA.frames; setFrame(curFrame); } }
+      renderer.render(scene, camera);
+    })(0);
+  }
+
+  let boneLines, markers = {};
+  function buildSkeletonObjects() {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(DATA.bones.length * 2 * 3), 3));
+    boneLines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x8c968f }));
+    group.add(boneLines);
+    const links = new Set(); DATA.bones.forEach(([c, p]) => { links.add(c); links.add(p); });
+    links.forEach(link => {
+      const sp = new THREE.Mesh(new THREE.SphereGeometry(0.016, 14, 10), new THREE.MeshStandardMaterial({ color: 0x3a443f }));
+      group.add(sp); markers[link] = sp;
+    });
+  }
+
+  let bodyMeshes = [], bodyOn = false;
+  const ROBOT_TO_THREE = new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
+  async function loadRobotBody() {
+    try {
+      const man = await (await fetch("/projects/" + pid + "/editor/robot")).json();
+      if (!man.links) throw new Error("no meshes");
+      const jobs = [];
+      Object.entries(man.links).forEach(([link, vis]) => vis.forEach(v => jobs.push((async () => {
+        const buf = await (await fetch("/static/robots3d/" + man.robot + "/" + v.file)).arrayBuffer();
+        const nv = new Uint32Array(buf, 0, 2)[0], nf = new Uint32Array(buf, 0, 2)[1];
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(buf, 8, nv * 3), 3));
+        geo.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, 8 + nv * 12, nf * 3), 1));
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: new THREE.Color(v.color[0], v.color[1], v.color[2]), roughness: 0.55, metalness: 0.1, flatShading: true }));
+        mesh.matrixAutoUpdate = false; mesh.visible = false; group.add(mesh);
+        bodyMeshes.push({ mesh, link, local: new THREE.Matrix4().set(...v.matrix) });
+      })())));
+      await Promise.all(jobs);
+      showBody(true); setFrame(curFrame);
+    } catch (e) { showBody(false); }
+  }
+  function showBody(on) {
+    bodyOn = on && bodyMeshes.length > 0;
+    bodyMeshes.forEach(b => { b.mesh.visible = bodyOn; });
+    boneLines.visible = !bodyOn;
+    Object.values(markers).forEach(m => { m.visible = !bodyOn; });
+    document.querySelectorAll("#mjBodySeg [data-v]").forEach(b => b.classList.toggle("on", (b.dataset.v === "body") === bodyOn));
+  }
+  document.querySelectorAll("#mjBodySeg [data-v]").forEach(b => b.onclick = () => showBody(b.dataset.v === "body"));
+  const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
+  function updateBody(pose) {
+    if (!bodyOn || !DATA.rots) return;
+    const rots = DATA.rots[curFrame]; if (!rots) return;
+    const idx = DATA.rot_index || (DATA.rot_index = Object.fromEntries(DATA.rot_links.map((n, i) => [n, i])));
+    bodyMeshes.forEach(b => {
+      const i = idx[b.link], p = pose[b.link]; if (i === undefined || !p) return;
+      const q = rots[i]; _q.set(q[0], q[1], q[2], q[3]); _p.set(p[0], p[1], p[2]);
+      _m4.compose(_p, _q, _one);
+      b.mesh.matrix.copy(ROBOT_TO_THREE).multiply(_m4).multiply(b.local);
+      b.mesh.matrixWorldNeedsUpdate = true;
+    });
+  }
+
+  let comNow, comStart, comTrail, comOn = true;
+  function buildComObjects() {
+    const disc = (r, color) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.004, 28), new THREE.MeshBasicMaterial({ color })); group.add(m); return m; };
+    comStart = disc(0.09, 0xf2f2f2); comNow = disc(0.06, 0x33f2a6);
+    comTrail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xff9e26 }));
+    comTrail.frustumCulled = false; group.add(comTrail);
+    document.getElementById("mjComChk").onchange = e => { comOn = e.target.checked; updateCom(); };
+  }
+  function updateCom() {
+    const ok = comOn && DATA.com && DATA.com.length;
+    [comNow, comStart, comTrail].forEach(o => { o.visible = !!ok; });
+    if (!ok) return;
+    const c = DATA.com, f = Math.min(curFrame, c.length - 1);
+    comNow.position.copy(toThree([c[f][0], c[f][1], 0.004]));
+    comStart.position.copy(toThree([c[0][0], c[0][1], 0.003]));
+    const pts = []; for (let i = 0; i <= f; i++) pts.push(toThree([c[i][0], c[i][1], 0.006]));
+    comTrail.geometry.setFromPoints(pts);
+  }
+
+  function setFrame(f) {
+    curFrame = Math.max(0, Math.min(DATA.frames - 1, f));
+    const pose = DATA.skeleton[curFrame];
+    updateBody(pose); updateCom();
+    const pos = boneLines.geometry.attributes.position.array;
+    DATA.bones.forEach(([c, p], i) => {
+      const a = toThree(pose[c]), b = toThree(pose[p]);
+      pos[i * 6] = a.x; pos[i * 6 + 1] = a.y; pos[i * 6 + 2] = a.z;
+      pos[i * 6 + 3] = b.x; pos[i * 6 + 4] = b.y; pos[i * 6 + 5] = b.z;
+    });
+    boneLines.geometry.attributes.position.needsUpdate = true;
+    Object.keys(markers).forEach(link => { if (pose[link]) markers[link].position.copy(toThree(pose[link])); });
+    document.getElementById("mjScrub").value = curFrame;
+    document.getElementById("mjFrameLabel").textContent = "frame " + curFrame + " / " + (DATA.frames - 1) + " · " + (curFrame / DATA.fps).toFixed(2) + " s";
+  }
+
+  async function boot() {
+    if (started) return;
+    started = true;
+    const r = await fetch("/projects/" + pid + "/mujoco_preview/skeleton");
+    if (!r.ok) { document.getElementById("mjViewport").textContent = "Could not load the 3D view."; return; }
+    DATA = await r.json();
+    document.getElementById("mjScrub").max = DATA.frames - 1;
+    await new Promise(requestAnimationFrame);   // let the just-unhidden container get its real size before measuring it
+    initScene();
+    buildSkeletonObjects();
+    buildComObjects();
+    setFrame(0);
+    loadRobotBody();
+  }
+  document.getElementById("mjScrub").addEventListener("input", e => { playing = false; setFrame(+e.target.value); });
+  document.getElementById("mjPlayBtn").addEventListener("click", () => { playing = !playing; document.getElementById("mjPlayBtn").innerHTML = playing ? "&#10074;&#10074;" : "&#9654;"; });
+  document.querySelectorAll("#mjViewSeg [data-v]").forEach(b => b.onclick = () => {
+    const is3d = b.dataset.v === "3d";
+    document.querySelectorAll("#mjViewSeg [data-v]").forEach(x => x.classList.toggle("on", x === b));
+    document.getElementById("mjVideoBox").style.display = is3d ? "none" : "";
+    document.getElementById("mjViewport").style.display = is3d ? "" : "none";
+    document.getElementById("mj3dCtl").style.display = is3d ? "" : "none";
+    if (is3d) boot();
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}
+{% block footer_back %}<a class="btn secondary" href="/projects/{{ meta.id }}/robustness">&larr; Back to Robustness</a>{% endblock %}
