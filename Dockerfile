@@ -7,6 +7,12 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# ffmpeg/ffprobe are called directly (not through a conda env) for thumbnails, clip previews, and
+# duration/codec probing on every uploaded recording -- cheap to install and needed even for just
+# browsing the Upload/Report pages with a real video, unlike the heavier sim/training stack.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
