@@ -169,23 +169,45 @@
   <div class="banner" style="margin:10px 0 12px"><svg style="width:16px;height:16px;flex:none;color:var(--accent)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l5 5L20 6"/></svg>
     <span>Package ready — includes a controller entry: <b>LT(2s) + {{ meta.deploy_package.fsm_combo }}</b> (FSM id {{ meta.deploy_package.fsm_id }}, <code>{{ meta.deploy_package.fsm_name }}</code>). Full details in <code>config_snippet.yaml</code> inside the zip.</span></div>
   {% set combo = meta.deploy_package.fsm_combo %}
-  <div class="row" style="gap:14px; align-items:center; margin:0 0 12px; padding:10px 14px; border-radius:10px; background:var(--surface-2); border:1px solid var(--border)">
-    <svg viewBox="0 0 180 110" width="140" height="86" style="flex:none">
-      <rect x="10" y="14" width="46" height="22" rx="6" fill="var(--accent)"/>
-      <text x="33" y="29" font-size="12" text-anchor="middle" font-weight="800" fill="#06231a">LT</text>
-      <text x="33" y="50" font-size="8" text-anchor="middle" fill="var(--muted)">hold 2s</text>
-      <text x="78" y="33" font-size="16" fill="var(--muted)">+</text>
-      <rect x="104" y="14" width="28" height="22" rx="5" fill="{{ 'var(--accent)' if combo=='up' else 'var(--surface)' }}" stroke="var(--border)"/>
-      <text x="118" y="29" font-size="13" text-anchor="middle" fill="{{ '#06231a' if combo=='up' else 'var(--muted)' }}">&#8593;</text>
-      <rect x="70" y="47" width="28" height="22" rx="5" fill="{{ 'var(--accent)' if combo=='left' else 'var(--surface)' }}" stroke="var(--border)"/>
-      <text x="84" y="62" font-size="13" text-anchor="middle" fill="{{ '#06231a' if combo=='left' else 'var(--muted)' }}">&#8592;</text>
-      <rect x="104" y="47" width="28" height="22" rx="5" fill="var(--surface)" stroke="var(--border)"/>
-      <rect x="138" y="47" width="28" height="22" rx="5" fill="{{ 'var(--accent)' if combo=='right' else 'var(--surface)' }}" stroke="var(--border)"/>
-      <text x="152" y="62" font-size="13" text-anchor="middle" fill="{{ '#06231a' if combo=='right' else 'var(--muted)' }}">&#8594;</text>
-      <rect x="104" y="80" width="28" height="22" rx="5" fill="{{ 'var(--accent)' if combo=='down' else 'var(--surface)' }}" stroke="var(--border)"/>
-      <text x="118" y="95" font-size="13" text-anchor="middle" fill="{{ '#06231a' if combo=='down' else 'var(--muted)' }}">&#8595;</text>
+  <div class="row" style="gap:16px; align-items:center; margin:0 0 12px; padding:12px 14px; border-radius:10px; background:var(--surface-2); border:1px solid var(--border); flex-wrap:wrap">
+    <svg viewBox="0 0 380 150" width="230" height="91" style="flex:none">
+      <!-- remote body: two grips + a center bar, like the G1's real handheld remote -->
+      <rect x="8" y="28" width="104" height="94" rx="42" fill="var(--surface)" stroke="var(--border)" stroke-width="2"/>
+      <rect x="268" y="28" width="104" height="94" rx="42" fill="var(--surface)" stroke="var(--border)" stroke-width="2"/>
+      <rect x="55" y="18" width="270" height="114" rx="22" fill="var(--surface)" stroke="var(--border)" stroke-width="2"/>
+      <!-- screen strip in the middle, decorative -->
+      <rect x="128" y="42" width="124" height="66" rx="8" fill="var(--bg)"/>
+      <!-- L2 trigger -- physical label on the real remote; "LT" is the name config_snippet.yaml uses for the same button -->
+      <rect x="18" y="4" width="46" height="22" rx="6" fill="var(--accent)"/>
+      <text x="41" y="19" font-size="12" text-anchor="middle" font-weight="800" fill="#06231a">L2</text>
+      <text x="41" y="40" font-size="7.5" text-anchor="middle" fill="var(--muted)">hold 2s</text>
+      <!-- d-pad, top-left cluster -->
+      <rect x="38" y="60" width="22" height="18" rx="4" fill="{{ 'var(--accent)' if combo=='up' else 'var(--bg)' }}" stroke="var(--border)"/>
+      <text x="49" y="73" font-size="11" text-anchor="middle" fill="{{ '#06231a' if combo=='up' else 'var(--muted)' }}">&#8593;</text>
+      <rect x="16" y="82" width="22" height="18" rx="4" fill="{{ 'var(--accent)' if combo=='left' else 'var(--bg)' }}" stroke="var(--border)"/>
+      <text x="27" y="95" font-size="11" text-anchor="middle" fill="{{ '#06231a' if combo=='left' else 'var(--muted)' }}">&#8592;</text>
+      <rect x="38" y="82" width="22" height="18" rx="4" fill="var(--bg)" stroke="var(--border)"/>
+      <rect x="60" y="82" width="22" height="18" rx="4" fill="{{ 'var(--accent)' if combo=='right' else 'var(--bg)' }}" stroke="var(--border)"/>
+      <text x="71" y="95" font-size="11" text-anchor="middle" fill="{{ '#06231a' if combo=='right' else 'var(--muted)' }}">&#8594;</text>
+      <rect x="38" y="104" width="22" height="18" rx="4" fill="{{ 'var(--accent)' if combo=='down' else 'var(--bg)' }}" stroke="var(--border)"/>
+      <text x="49" y="117" font-size="11" text-anchor="middle" fill="{{ '#06231a' if combo=='down' else 'var(--muted)' }}">&#8595;</text>
+      <!-- left stick -->
+      <circle cx="90" cy="55" r="17" fill="var(--bg)" stroke="var(--border)" stroke-width="2"/>
+      <circle cx="90" cy="55" r="7" fill="var(--surface-2)"/>
+      <!-- right stick -->
+      <circle cx="290" cy="95" r="17" fill="var(--bg)" stroke="var(--border)" stroke-width="2"/>
+      <circle cx="290" cy="95" r="7" fill="var(--surface-2)"/>
+      <!-- ABXY cluster, bottom-right -->
+      <circle cx="340" cy="38" r="10" fill="var(--bg)" stroke="var(--border)"/>
+      <text x="340" y="42" font-size="9" text-anchor="middle" fill="var(--muted)">Y</text>
+      <circle cx="322" cy="56" r="10" fill="var(--bg)" stroke="var(--border)"/>
+      <text x="322" y="60" font-size="9" text-anchor="middle" fill="var(--muted)">X</text>
+      <circle cx="358" cy="56" r="10" fill="var(--bg)" stroke="var(--border)"/>
+      <text x="358" y="60" font-size="9" text-anchor="middle" fill="var(--muted)">B</text>
+      <circle cx="340" cy="74" r="10" fill="var(--bg)" stroke="var(--border)"/>
+      <text x="340" y="78" font-size="9" text-anchor="middle" fill="var(--muted)">A</text>
     </svg>
-    <p class="lead" style="font-size:.8rem; margin:0">Hold <b>LT</b> for 2 seconds, then press <b>{{ combo }}</b> on the d-pad to start this dance on the real robot.</p>
+    <p class="lead" style="font-size:.8rem; margin:0">Hold <b>L2</b> for 2 seconds, then press <b>{{ combo }}</b> on the d-pad to start this dance on the real robot. (The config file inside the zip calls this same button <code>LT</code>.)</p>
   </div>
   <div class="row" style="gap:10px; flex-wrap:wrap">
     <a class="btn" href="/projects/{{ meta.id }}/deploy_package.zip">Download deploy_package.zip &darr;</a>
