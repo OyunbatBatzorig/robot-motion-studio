@@ -168,6 +168,25 @@
   {% if meta.deploy_package %}
   <div class="banner" style="margin:10px 0 12px"><svg style="width:16px;height:16px;flex:none;color:var(--accent)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l5 5L20 6"/></svg>
     <span>Package ready — includes a controller entry: <b>LT(2s) + {{ meta.deploy_package.fsm_combo }}</b> (FSM id {{ meta.deploy_package.fsm_id }}, <code>{{ meta.deploy_package.fsm_name }}</code>). Full details in <code>config_snippet.yaml</code> inside the zip.</span></div>
+  {% set combo = meta.deploy_package.fsm_combo %}
+  <div class="row" style="gap:14px; align-items:center; margin:0 0 12px; padding:10px 14px; border-radius:10px; background:var(--surface-2); border:1px solid var(--border)">
+    <svg viewBox="0 0 180 110" width="140" height="86" style="flex:none">
+      <rect x="10" y="14" width="46" height="22" rx="6" fill="var(--accent)"/>
+      <text x="33" y="29" font-size="12" text-anchor="middle" font-weight="800" fill="#06231a">LT</text>
+      <text x="33" y="50" font-size="8" text-anchor="middle" fill="var(--muted)">hold 2s</text>
+      <text x="78" y="33" font-size="16" fill="var(--muted)">+</text>
+      <rect x="104" y="14" width="28" height="22" rx="5" fill="{{ 'var(--accent)' if combo=='up' else 'var(--surface)' }}" stroke="var(--border)"/>
+      <text x="118" y="29" font-size="13" text-anchor="middle" fill="{{ '#06231a' if combo=='up' else 'var(--muted)' }}">&#8593;</text>
+      <rect x="70" y="47" width="28" height="22" rx="5" fill="{{ 'var(--accent)' if combo=='left' else 'var(--surface)' }}" stroke="var(--border)"/>
+      <text x="84" y="62" font-size="13" text-anchor="middle" fill="{{ '#06231a' if combo=='left' else 'var(--muted)' }}">&#8592;</text>
+      <rect x="104" y="47" width="28" height="22" rx="5" fill="var(--surface)" stroke="var(--border)"/>
+      <rect x="138" y="47" width="28" height="22" rx="5" fill="{{ 'var(--accent)' if combo=='right' else 'var(--surface)' }}" stroke="var(--border)"/>
+      <text x="152" y="62" font-size="13" text-anchor="middle" fill="{{ '#06231a' if combo=='right' else 'var(--muted)' }}">&#8594;</text>
+      <rect x="104" y="80" width="28" height="22" rx="5" fill="{{ 'var(--accent)' if combo=='down' else 'var(--surface)' }}" stroke="var(--border)"/>
+      <text x="118" y="95" font-size="13" text-anchor="middle" fill="{{ '#06231a' if combo=='down' else 'var(--muted)' }}">&#8595;</text>
+    </svg>
+    <p class="lead" style="font-size:.8rem; margin:0">Hold <b>LT</b> for 2 seconds, then press <b>{{ combo }}</b> on the d-pad to start this dance on the real robot.</p>
+  </div>
   <div class="row" style="gap:10px; flex-wrap:wrap">
     <a class="btn" href="/projects/{{ meta.id }}/deploy_package.zip">Download deploy_package.zip &darr;</a>
     <form method="post" action="/projects/{{ meta.id }}/deploy_package"><button class="btn secondary" type="submit">Rebuild &rarr;</button></form>
