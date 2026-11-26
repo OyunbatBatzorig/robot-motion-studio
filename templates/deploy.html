@@ -29,37 +29,42 @@
 {% endmacro %}
 {% macro remote_svg(combo, idp) %}
 {% set on = '#06231a' %}
-<svg viewBox="0 0 400 170" width="240" height="72" style="flex:none">
+{% set DIRS = ('up', 'down', 'left', 'right', 'a', 'b', 'x', 'y') %}
+<svg viewBox="0 0 400 190" width="380" height="180" style="flex:none">
   <!-- body: left/right grips + a connecting bar, like the G1's real handheld remote -->
-  <rect x="70" y="35" width="260" height="100" rx="20" fill="var(--surface)" stroke="var(--border)" stroke-width="2"/>
-  <rect x="10" y="25" width="120" height="120" rx="50" fill="var(--surface)" stroke="var(--border)" stroke-width="2"/>
-  <rect x="270" y="25" width="120" height="120" rx="50" fill="var(--surface)" stroke="var(--border)" stroke-width="2"/>
-  <rect x="150" y="55" width="100" height="60" rx="8" fill="var(--bg)"/>
+  <rect x="68" y="42" width="264" height="106" rx="22" fill="var(--surface)" stroke="var(--border)" stroke-width="2.5"/>
+  <rect x="6" y="30" width="128" height="130" rx="54" fill="var(--surface)" stroke="var(--border)" stroke-width="2.5"/>
+  <rect x="266" y="30" width="128" height="130" rx="54" fill="var(--surface)" stroke="var(--border)" stroke-width="2.5"/>
+  <rect x="146" y="62" width="108" height="66" rx="8" fill="var(--bg)"/>
   <!-- L2 trigger -- the physical label on the real remote; config_snippet.yaml calls the same button "LT" -->
-  <rect x="18" y="2" width="44" height="20" rx="6" fill="var(--accent)"/>
-  <text x="40" y="16" font-size="11" text-anchor="middle" font-weight="800" fill="{{ on }}">L2</text>
-  <text x="40" y="36" font-size="7" text-anchor="middle" fill="var(--muted)">hold 2s</text>
+  <rect x="20" y="4" width="56" height="26" rx="7" fill="var(--accent)"/>
+  <text x="48" y="22" font-size="14" text-anchor="middle" font-weight="800" fill="{{ on }}">L2</text>
+  <text x="48" y="44" font-size="9" text-anchor="middle" fill="var(--muted)">hold 2s</text>
   <!-- d-pad: a diamond of 4 triangles around a hub, like a real console pad -->
-  <rect x="44" y="88" width="32" height="24" fill="var(--bg)" stroke="var(--border)"/>
-  <polygon id="{{ idp }}-up" points="60,74 48,92 72,92" fill="{{ 'var(--accent)' if combo=='up' else 'var(--bg)' }}" stroke="var(--border)"/>
-  <polygon id="{{ idp }}-down" points="60,126 48,108 72,108" fill="{{ 'var(--accent)' if combo=='down' else 'var(--bg)' }}" stroke="var(--border)"/>
-  <polygon id="{{ idp }}-left" points="26,100 44,88 44,112" fill="{{ 'var(--accent)' if combo=='left' else 'var(--bg)' }}" stroke="var(--border)"/>
-  <polygon id="{{ idp }}-right" points="94,100 76,88 76,112" fill="{{ 'var(--accent)' if combo=='right' else 'var(--bg)' }}" stroke="var(--border)"/>
-  <text id="{{ idp }}-up-t" x="60" y="86" font-size="10" text-anchor="middle" fill="{{ on if combo=='up' else 'var(--muted)' }}">&#8593;</text>
-  <text id="{{ idp }}-down-t" x="60" y="124" font-size="10" text-anchor="middle" fill="{{ on if combo=='down' else 'var(--muted)' }}">&#8595;</text>
-  <text id="{{ idp }}-left-t" x="34" y="104" font-size="10" text-anchor="middle" fill="{{ on if combo=='left' else 'var(--muted)' }}">&#8592;</text>
-  <text id="{{ idp }}-right-t" x="86" y="104" font-size="10" text-anchor="middle" fill="{{ on if combo=='right' else 'var(--muted)' }}">&#8594;</text>
+  <rect x="42" y="96" width="36" height="28" fill="var(--bg)" stroke="var(--border)" stroke-width="1.5"/>
+  <polygon id="{{ idp }}-up" points="60,78 46,98 74,98" fill="{{ 'var(--accent)' if combo=='up' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <polygon id="{{ idp }}-down" points="60,142 46,122 74,122" fill="{{ 'var(--accent)' if combo=='down' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <polygon id="{{ idp }}-left" points="22,110 42,96 42,124" fill="{{ 'var(--accent)' if combo=='left' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <polygon id="{{ idp }}-right" points="98,110 78,96 78,124" fill="{{ 'var(--accent)' if combo=='right' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <text id="{{ idp }}-up-t" x="60" y="92" font-size="13" text-anchor="middle" fill="{{ on if combo=='up' else 'var(--muted)' }}">&#8593;</text>
+  <text id="{{ idp }}-down-t" x="60" y="139" font-size="13" text-anchor="middle" fill="{{ on if combo=='down' else 'var(--muted)' }}">&#8595;</text>
+  <text id="{{ idp }}-left-t" x="31" y="115" font-size="13" text-anchor="middle" fill="{{ on if combo=='left' else 'var(--muted)' }}">&#8592;</text>
+  <text id="{{ idp }}-right-t" x="89" y="115" font-size="13" text-anchor="middle" fill="{{ on if combo=='right' else 'var(--muted)' }}">&#8594;</text>
   <!-- left stick -->
-  <circle cx="110" cy="58" r="19" fill="var(--bg)" stroke="var(--border)" stroke-width="2"/>
-  <circle cx="110" cy="58" r="8" fill="var(--surface-2)"/>
+  <circle cx="113" cy="65" r="22" fill="var(--bg)" stroke="var(--border)" stroke-width="2.5"/>
+  <circle cx="113" cy="65" r="9" fill="var(--surface-2)"/>
   <!-- right stick -->
-  <circle cx="300" cy="128" r="19" fill="var(--bg)" stroke="var(--border)" stroke-width="2"/>
-  <circle cx="300" cy="128" r="8" fill="var(--surface-2)"/>
+  <circle cx="287" cy="145" r="22" fill="var(--bg)" stroke="var(--border)" stroke-width="2.5"/>
+  <circle cx="287" cy="145" r="9" fill="var(--surface-2)"/>
   <!-- ABXY diamond, Xbox-style arrangement -->
-  <circle cx="345" cy="50" r="12" fill="var(--bg)" stroke="var(--border)"/><text x="345" y="54" font-size="10" text-anchor="middle" fill="var(--muted)">Y</text>
-  <circle cx="325" cy="70" r="12" fill="var(--bg)" stroke="var(--border)"/><text x="325" y="74" font-size="10" text-anchor="middle" fill="var(--muted)">X</text>
-  <circle cx="365" cy="70" r="12" fill="var(--bg)" stroke="var(--border)"/><text x="365" y="74" font-size="10" text-anchor="middle" fill="var(--muted)">B</text>
-  <circle cx="345" cy="90" r="12" fill="var(--bg)" stroke="var(--border)"/><text x="345" y="94" font-size="10" text-anchor="middle" fill="var(--muted)">A</text>
+  <circle id="{{ idp }}-y" cx="345" cy="58" r="15" fill="{{ 'var(--accent)' if combo=='y' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <text id="{{ idp }}-y-t" x="345" y="63" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='y' else 'var(--muted)' }}">Y</text>
+  <circle id="{{ idp }}-x" cx="321" cy="82" r="15" fill="{{ 'var(--accent)' if combo=='x' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <text id="{{ idp }}-x-t" x="321" y="87" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='x' else 'var(--muted)' }}">X</text>
+  <circle id="{{ idp }}-b" cx="369" cy="82" r="15" fill="{{ 'var(--accent)' if combo=='b' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <text id="{{ idp }}-b-t" x="369" y="87" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='b' else 'var(--muted)' }}">B</text>
+  <circle id="{{ idp }}-a" cx="345" cy="106" r="15" fill="{{ 'var(--accent)' if combo=='a' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <text id="{{ idp }}-a-t" x="345" y="111" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='a' else 'var(--muted)' }}">A</text>
 </svg>
 {% endmacro %}
 {% block content %}
@@ -207,7 +212,7 @@
   {% set combo = meta.deploy_package.fsm_combo %}
   <div class="row" style="gap:16px; align-items:center; margin:0 0 12px; padding:12px 14px; border-radius:10px; background:var(--surface-2); border:1px solid var(--border); flex-wrap:wrap">
     {{ remote_svg(combo, 'rmt') }}
-    <p class="lead" style="font-size:.8rem; margin:0">Hold <b>L2</b> for 2 seconds, then press <b>{{ combo }}</b> on the d-pad to start this dance on the real robot. (The config file inside the zip calls this same button <code>LT</code>.)</p>
+    <p class="lead" style="font-size:.8rem; margin:0">Hold <b>L2</b> for 2 seconds, then press {{ 'the ' ~ combo ~ ' arrow on the d-pad' if combo in ('up','down','left','right') else 'the ' ~ combo.upper() ~ ' button' }} to start this dance on the real robot. (The config file inside the zip calls <b>L2</b> <code>LT</code>.)</p>
   </div>
   <div class="row" style="gap:10px; flex-wrap:wrap">
     <a class="btn" href="/projects/{{ meta.id }}/deploy_package.zip">Download deploy_package.zip &darr;</a>
@@ -219,12 +224,28 @@
       <form method="post" action="/projects/{{ meta.id }}/deploy_package" class="dp-combo-form">
         <div class="row" style="gap:16px; align-items:center; flex-wrap:wrap; margin-bottom:10px">
           {{ remote_svg(none, 'pick') }}
-          <div style="display:flex; flex-direction:column; gap:6px">
-            {% for d, label in [('', 'Auto-pick for me (recommended)'), ('up', 'Up'), ('down', 'Down'), ('left', 'Left'), ('right', 'Right')] %}
+          <div style="display:flex; flex-direction:column; gap:10px">
             <label class="row" style="gap:8px; align-items:center; font-size:.82rem; cursor:pointer">
-              <input type="radio" name="direction" value="{{ d }}" {{ 'checked' if d == '' }} class="dp-combo-radio">{{ label }}
+              <input type="radio" name="direction" value="" checked class="dp-combo-radio">Auto-pick for me (recommended)
             </label>
-            {% endfor %}
+            <div style="display:flex; gap:18px; flex-wrap:wrap">
+              <div style="display:flex; flex-direction:column; gap:6px">
+                <span style="font-size:.74rem; color:var(--muted); font-weight:700; text-transform:uppercase; letter-spacing:.03em">D-pad</span>
+                {% for d, label in [('up', 'Up'), ('down', 'Down'), ('left', 'Left'), ('right', 'Right')] %}
+                <label class="row" style="gap:8px; align-items:center; font-size:.82rem; cursor:pointer">
+                  <input type="radio" name="direction" value="{{ d }}" class="dp-combo-radio">{{ label }}
+                </label>
+                {% endfor %}
+              </div>
+              <div style="display:flex; flex-direction:column; gap:6px">
+                <span style="font-size:.74rem; color:var(--muted); font-weight:700; text-transform:uppercase; letter-spacing:.03em">Letters</span>
+                {% for d, label in [('a', 'A'), ('b', 'B'), ('x', 'X'), ('y', 'Y')] %}
+                <label class="row" style="gap:8px; align-items:center; font-size:.82rem; cursor:pointer">
+                  <input type="radio" name="direction" value="{{ d }}" class="dp-combo-radio">{{ label }}
+                </label>
+                {% endfor %}
+              </div>
+            </div>
           </div>
         </div>
         <p class="lead" style="font-size:.76rem; margin-bottom:10px">Picking one already used by another dance on the same robot will be rejected when you rebuild &mdash; try a different one if that happens.</p>
@@ -236,7 +257,7 @@
   (function () {
     const form = document.querySelector(".dp-combo-form");
     if (!form) return;
-    const DIRS = ["up", "down", "left", "right"];
+    const DIRS = ["up", "down", "left", "right", "a", "b", "x", "y"];
     function refresh() {
       const picked = form.querySelector('input[name="direction"]:checked').value;
       DIRS.forEach(d => {

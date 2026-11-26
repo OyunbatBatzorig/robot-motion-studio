@@ -1475,7 +1475,7 @@ def build_deploy_package(meta: dict, log_path: Path, preferred_dir: str | None =
     next_id = max(used_ids, default=100) + 1
     if preferred_dir:
         if preferred_dir in used_dirs:
-            raise ValueError(f"{preferred_dir} is already used by another dance -- pick a different direction")
+            raise ValueError(f"{preferred_dir} is already used by another dance -- pick a different button")
         combo_dir = preferred_dir
     else:
         combo_dir = next((d for d in ("right", "up", "down", "left") if d not in used_dirs), "right")
