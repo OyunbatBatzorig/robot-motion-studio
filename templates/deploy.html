@@ -50,21 +50,21 @@
   <text id="{{ idp }}-down-t" x="60" y="139" font-size="13" text-anchor="middle" fill="{{ on if combo=='down' else 'var(--muted)' }}">&#8595;</text>
   <text id="{{ idp }}-left-t" x="31" y="115" font-size="13" text-anchor="middle" fill="{{ on if combo=='left' else 'var(--muted)' }}">&#8592;</text>
   <text id="{{ idp }}-right-t" x="89" y="115" font-size="13" text-anchor="middle" fill="{{ on if combo=='right' else 'var(--muted)' }}">&#8594;</text>
-  <!-- left stick -->
-  <circle cx="113" cy="65" r="22" fill="var(--bg)" stroke="var(--border)" stroke-width="2.5"/>
-  <circle cx="113" cy="65" r="9" fill="var(--surface-2)"/>
-  <!-- right stick -->
-  <circle cx="287" cy="145" r="22" fill="var(--bg)" stroke="var(--border)" stroke-width="2.5"/>
-  <circle cx="287" cy="145" r="9" fill="var(--surface-2)"/>
+  <!-- left stick -- pushed toward the grip's outer corner, clear of the d-pad -->
+  <circle cx="90" cy="50" r="22" fill="var(--bg)" stroke="var(--border)" stroke-width="2.5"/>
+  <circle cx="90" cy="50" r="9" fill="var(--surface-2)"/>
+  <!-- right stick -- swapped with the ABXY cluster below, so it sits at the grip's outer corner too -->
+  <circle cx="345" cy="82" r="22" fill="var(--bg)" stroke="var(--border)" stroke-width="2.5"/>
+  <circle cx="345" cy="82" r="9" fill="var(--surface-2)"/>
   <!-- ABXY diamond, Xbox-style arrangement -->
-  <circle id="{{ idp }}-y" cx="345" cy="58" r="15" fill="{{ 'var(--accent)' if combo=='y' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
-  <text id="{{ idp }}-y-t" x="345" y="63" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='y' else 'var(--muted)' }}">Y</text>
-  <circle id="{{ idp }}-x" cx="321" cy="82" r="15" fill="{{ 'var(--accent)' if combo=='x' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
-  <text id="{{ idp }}-x-t" x="321" y="87" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='x' else 'var(--muted)' }}">X</text>
-  <circle id="{{ idp }}-b" cx="369" cy="82" r="15" fill="{{ 'var(--accent)' if combo=='b' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
-  <text id="{{ idp }}-b-t" x="369" y="87" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='b' else 'var(--muted)' }}">B</text>
-  <circle id="{{ idp }}-a" cx="345" cy="106" r="15" fill="{{ 'var(--accent)' if combo=='a' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
-  <text id="{{ idp }}-a-t" x="345" y="111" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='a' else 'var(--muted)' }}">A</text>
+  <circle id="{{ idp }}-y" cx="290" cy="115" r="15" fill="{{ 'var(--accent)' if combo=='y' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <text id="{{ idp }}-y-t" x="290" y="120" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='y' else 'var(--muted)' }}">Y</text>
+  <circle id="{{ idp }}-x" cx="270" cy="135" r="15" fill="{{ 'var(--accent)' if combo=='x' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <text id="{{ idp }}-x-t" x="270" y="140" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='x' else 'var(--muted)' }}">X</text>
+  <circle id="{{ idp }}-b" cx="310" cy="135" r="15" fill="{{ 'var(--accent)' if combo=='b' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <text id="{{ idp }}-b-t" x="310" y="140" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='b' else 'var(--muted)' }}">B</text>
+  <circle id="{{ idp }}-a" cx="290" cy="155" r="15" fill="{{ 'var(--accent)' if combo=='a' else 'var(--bg)' }}" stroke="var(--border)" stroke-width="1.5"/>
+  <text id="{{ idp }}-a-t" x="290" y="160" font-size="13" font-weight="700" text-anchor="middle" fill="{{ on if combo=='a' else 'var(--muted)' }}">A</text>
 </svg>
 {% endmacro %}
 {% block content %}
