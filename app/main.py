@@ -1207,8 +1207,10 @@ async def upload_music(pid: str, file: UploadFile = File(...), offset_s: float =
 
 
 @app.post("/projects/{pid}/deploy_package")
-def deploy_package_start(pid: str):
-    jobs.enqueue("deploy_package", pid)
+def deploy_package_start(pid: str, direction: str = Form("")):
+    if direction and direction not in ("up", "down", "left", "right"):
+        raise HTTPException(400, "unknown direction")
+    jobs.enqueue("deploy_package", pid, direction=direction or None)
     return RedirectResponse(f"/projects/{pid}/deploy", status_code=303)
 
 

@@ -1373,7 +1373,7 @@ def mux_music(video_path: Path, music_path: Path, offset_s: float, out_path: Pat
     return out_path.exists()
 
 
-def build_deploy_package(meta: dict, log_path: Path) -> dict:
+def build_deploy_package(meta: dict, log_path: Path, preferred_dir: str | None = None) -> dict:
     """Package everything needed to run this trained policy on the real robot without a laptop
     tether: policy.onnx, a cleaned deploy.yaml, and the training reference re-ordered to the real
     robot's SDK joint order at 50 Hz (the exact file the policy was trained against -- its intro
@@ -1473,7 +1473,12 @@ def build_deploy_package(meta: dict, log_path: Path) -> dict:
             if dp.get("fsm_combo"):
                 used_dirs.add(dp["fsm_combo"])
     next_id = max(used_ids, default=100) + 1
-    combo_dir = next((d for d in ("right", "up", "down", "left") if d not in used_dirs), "right")
+    if preferred_dir:
+        if preferred_dir in used_dirs:
+            raise ValueError(f"{preferred_dir} is already used by another dance -- pick a different direction")
+        combo_dir = preferred_dir
+    else:
+        combo_dir = next((d for d in ("right", "up", "down", "left") if d not in used_dirs), "right")
 
     (out_dir / "config_snippet.yaml").write_text(
         "# Paste into deploy/robots/g1_29dof/config/config.yaml on the robot's own computer.\n"

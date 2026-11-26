@@ -184,7 +184,7 @@ def _process(item: dict):
             projects.save(meta)
             log_path = DATA / pid_proj / "deploy_package.log"
             log_path.write_text("")
-            result = pipeline.build_deploy_package(meta, log_path)
+            result = pipeline.build_deploy_package(meta, log_path, preferred_dir=item.get("direction"))
             meta = projects.load(pid_proj)
             meta["deploy_package"] = result
             meta["status"] = "trained"

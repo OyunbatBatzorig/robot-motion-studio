@@ -376,6 +376,7 @@ poll();
   {% endif %}
   {% if status %}
   <div class="stat-grid" style="margin-top:14px">
+    <div class="stat"><div class="k">Trained for</div><div class="v">{{ '{:,}'.format(status.iteration) }} / {{ '{:,}'.format(status.max_iterations) }} <span style="font-size:.72em; color:var(--muted); font-weight:500">iterations</span></div></div>
     <div class="stat"><div class="k">Episode length</div><div class="v">{{ status.episode_length or '—' }}</div></div>
     <div class="stat"><div class="k">Finishes w/o falling</div><div class="v">{{ (status.time_out*100)|round(1) if status.time_out is not none else '—' }}{{ '%' if status.time_out is not none }}</div></div>
     <div class="stat"><div class="k">Tracking error</div><div class="v">{{ status.body_pos_error or '—' }}</div></div>
