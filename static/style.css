@@ -8,7 +8,7 @@ html,body{margin:0; padding:0}
 body{background:var(--bg); color:var(--fg); font-family:'Inter',system-ui,sans-serif; -webkit-font-smoothing:antialiased}
 h1,h2,h3{font-family:'Space Grotesk','Inter',system-ui,sans-serif; margin:0}
 a{color:inherit}
-.wrap{max-width:860px; margin:0 auto; padding:28px 16px 60px; display:flex; flex-direction:column; gap:22px}
+.wrap{position:relative; max-width:860px; margin:0 auto; padding:28px 16px 60px; display:flex; flex-direction:column; gap:22px}
 .topbar{display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:10px 16px}
 .brand{display:flex; flex-direction:column; gap:3px}
 .brand a{text-decoration:none}
@@ -23,7 +23,7 @@ a{color:inherit}
 .step-num{display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; border-radius:50%;
   background:var(--surface-2); color:var(--muted); font-size:.62rem; font-weight:700; flex:none}
 .step-btn.active .step-num{background:rgba(6,35,26,.25); color:#06231a}
-.edit-float{position:fixed; top:26px; right:max(24px, calc((100vw - 860px)/2 + 16px)); z-index:50; display:inline-flex; align-items:center; gap:6px;
+.edit-float{position:absolute; top:28px; right:16px; z-index:5; display:inline-flex; align-items:center; gap:6px;
   text-decoration:none; color:var(--muted); font-size:.8rem; font-weight:600; padding:9px 15px; border-radius:999px;
   background:var(--surface); border:1px solid var(--border); box-shadow:0 6px 18px rgba(0,0,0,.3); white-space:nowrap}
 .edit-float svg{width:14px; height:14px}

@@ -1,7 +1,9 @@
 """Filesystem-backed project storage. One project = one dance; a project holds several recordings
 (uploaded video files) that get rated against each other. No database — everything is a folder under
 webapp/data/<project_id>/, so a student can always just look at the files."""
+import itertools
 import json
+import os
 import re
 import shutil
 import time
@@ -9,6 +11,8 @@ import uuid
 from pathlib import Path
 
 from .config import DATA
+
+_save_seq = itertools.count()
 
 
 def _slug(name: str) -> str:
@@ -46,9 +50,13 @@ def load(pid: str) -> dict:
 
 
 def save(meta: dict):
-    """Atomic write (temp file + rename) so a concurrent read never sees a truncated meta.json."""
+    """Atomic write (temp file + rename) so a concurrent read never sees a truncated meta.json.
+    The tmp file is unique per call (pid + a counter) -- two overlapping saves for the same project
+    (e.g. a background job finishing while the page's own poll triggers a reconcile-and-save) used to
+    share one fixed tmp name, so the first rename could consume the file out from under the second,
+    which then failed with ENOENT instead of just losing a harmless race to be the latest write."""
     p = root(meta["id"]) / "meta.json"
-    tmp = p.with_suffix(".json.tmp")
+    tmp = p.with_suffix(f".json.tmp.{os.getpid()}.{next(_save_seq)}")
     tmp.write_text(json.dumps(meta, indent=2))
     tmp.replace(p)
 
